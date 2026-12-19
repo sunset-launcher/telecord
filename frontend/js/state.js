@@ -1,9 +1,11 @@
 // Telecord State & Tauri-ready Backend Adapter (2026 Visual Refresh)
 import { CURRENT_USER, SERVERS, USERS, INITIAL_CHATS, INITIAL_MESSAGES } from './mockData.js';
+import { detectDefaultLang } from './i18n.js';
 
 const STORAGE_KEY = 'telecord_v3_settings';
 
 const DEFAULT_SETTINGS = {
+  lang: detectDefaultLang(),
   theme: 'dark', // 'dark' | 'ash' | 'onyx' | 'light'
   density: 'default', // 'compact' | 'default' | 'spacious'
   sidebarWidth: 240,
@@ -72,6 +74,7 @@ export function saveSettings() {
 
 export function applyVisualSettings() {
   const root = document.documentElement;
+  root.setAttribute('lang', state.settings.lang || 'en');
   root.setAttribute('data-theme', state.settings.theme);
   root.setAttribute('data-density', state.settings.density);
   if (state.settings.sidebarWidth) {

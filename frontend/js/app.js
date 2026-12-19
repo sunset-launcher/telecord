@@ -1,7 +1,9 @@
 import { Icons, renderAvatarSVG } from './icons.js';
 import { state, backend, saveSettings, applyVisualSettings } from './state.js';
 import { isTauriRuntime, invoke, listenTelecordEvents, mapRustChat, mapRustMessage } from './tauriBridge.js';
+import { LANGUAGES, createTranslator } from './i18n.js';
 
+const t = createTranslator(() => state.settings.lang || 'en');
 let authState = { step: 'disconnected', phone: '', hint: '', error: '', busy: false };
 
 const EMOJIS = ['😂', '🔥', '❤️', '👀', '🦀', '⚡', '💀', '👍', '👎', '🤔', '🎉', '🚀', '😎', '🙏', '✅', '❌', '🤡', '💯', '👾', '👻', '✨'];
@@ -86,12 +88,14 @@ function scrubVoice(msgId, ratio) {
   updateVoiceDOM(msgId);
 }
 
-const THEMES = [
-  { id: 'ash', name: 'Пепельная (Classic)', desc: '#2b2d31 / #313338', side: '#2b2d31', bg: '#313338' },
-  { id: 'dark', name: 'Тёмная (Refresh)', desc: '#161619 / #1c1d22', side: '#161619', bg: '#1c1d22' },
-  { id: 'onyx', name: 'Оникс (OLED)', desc: '#000 / #0e0e11', side: '#070709', bg: '#0e0e11' },
-  { id: 'light', name: 'Светлая', desc: '#f2f3f5 / #fff', side: '#f2f3f5', bg: '#ffffff' },
-];
+function getThemesList() {
+  return [
+    { id: 'ash', name: t('themeAsh'), desc: '#2b2d31 / #313338', side: '#2b2d31', bg: '#313338' },
+    { id: 'dark', name: t('themeDark'), desc: '#121214 / #1a1a1e', side: '#121214', bg: '#1a1a1e' },
+    { id: 'onyx', name: t('themeOnyx'), desc: '#000 / #0a0a0d', side: '#000000', bg: '#0a0a0d' },
+    { id: 'light', name: t('themeLight'), desc: '#f3f3f4 / #fbfbfb', side: '#f3f3f4', bg: '#fbfbfb' },
+  ];
+}
 
 function esc(s = '') {
   return String(s)
@@ -150,7 +154,7 @@ function renderTopbar({ animate = false } = {}) {
       <span>${esc(srv.name)}</span>
     </div>
     <div class="dc-topbar-right">
-      <button class="dc-topbar-btn ${state.activePopover === 'inbox' ? 'active' : ''}" id="btn-inbox" title="Входящие и архив удалёнок (${delCount})">
+      <button class="dc-topbar-btn ${state.activePopover === 'inbox' ? 'active' : ''}" id="btn-inbox" title="${esc(t('inboxTitle'))} (${delCount})">
         ${Icons.inbox}
         ${delCount > 0 ? '<span class="mini-dot"></span>' : ''}
       </button>
@@ -187,7 +191,7 @@ function renderGuilds() {
     <div class="dc-guild-sep"></div>
     ${renderServerBtn(devSrv)}
     <div class="dc-folder-wrap ${state.folderOpen ? 'open' : ''}" id="dc-folder-wrap">
-      <button class="dc-folder-toggle" id="btn-toggle-folder" title="Папка Telegram">
+      <button class="dc-folder-toggle" id="btn-toggle-folder" title="${esc(t('folderTooltip'))}">
         <span class="dc-folder-icon-open">${Icons.folder}</span>
         <div class="dc-folder-mini-grid">
           <span class="dc-folder-mini-dot" style="background:#ea580c">К</span>
@@ -202,7 +206,7 @@ function renderGuilds() {
         </div>
       </div>
     </div>
-    <div class="dc-guild-item" data-tooltip="Добавить папку Telegram">
+    <div class="dc-guild-item" data-tooltip="${esc(t('addFolder'))}">
       <div class="dc-guild-pill"></div>
       <button class="dc-guild-btn green-btn" id="btn-add-folder">${Icons.plus}</button>
     </div>
@@ -220,7 +224,7 @@ function renderSidebar({ animate = false } = {}) {
   listEl.classList.toggle('anim-in', animate);
 
   if (srv.isHome) {
-    headerEl.innerHTML = `<button class="dc-sidebar-search-btn" id="btn-qs-open">Найти или начать беседу</button>`;
+    headerEl.innerHTML = `<button class="dc-sidebar-search-btn" id="btn-qs-open">${esc(t('findOrStart'))}</button>`;
   } else {
     headerEl.innerHTML = `
       <span class="dc-sidebar-title">${esc(srv.name)}</span>
@@ -304,29 +308,29 @@ function renderDock({ animateGhost = false } = {}) {
     ${ghost ? `
       <div class="dc-ghost-bar ${animateGhost ? 'anim-in' : ''}">
         <div>
-          <div class="dc-ghost-bar-title">Ghost Mode активен</div>
-          <div class="dc-ghost-bar-sub">Чтение, онлайн и набор скрыты</div>
+          <div class="dc-ghost-bar-title">${esc(t('ghostActive'))}</div>
+          <div class="dc-ghost-bar-sub">${esc(t('ghostActiveSub'))}</div>
         </div>
-        <button class="dc-icon-btn" id="btn-ghost-off" title="Выключить Ghost Mode" style="width:28px;height:28px">${Icons.close}</button>
+        <button class="dc-icon-btn" id="btn-ghost-off" title="${esc(t('ghostOffTip'))}" style="width:28px;height:28px">${Icons.close}</button>
       </div>
     ` : ''}
     <div class="dc-user-bar">
-      <div class="dc-user-me" data-user-popout="me" title="Профиль">
+      <div class="dc-user-me" data-user-popout="me" title="${esc(t('userSettings'))}">
         <div class="dc-avatar-box">${av}</div>
         <div class="dc-user-me-text">
           <div class="dc-user-me-name">${esc(state.user.name)}</div>
           <div class="dc-sub-flip">
             <div class="dc-sub-flip-track">
-              <span class="dc-sub-line">${ghost ? 'Призрак' : 'В сети'}</span>
+              <span class="dc-sub-line">${esc(ghost ? t('ghost') : t('online'))}</span>
               <span class="dc-sub-line">${esc(state.user.handle)}</span>
             </div>
           </div>
         </div>
       </div>
       <div class="dc-user-btns">
-        <button class="dc-icon-btn ${ghost ? 'ghost-on' : ''}" id="btn-toggle-ghost" title="Режим призрака (Ghost Mode)">${Icons.ghost}</button>
-        <button class="dc-icon-btn ${muted ? 'muted-on' : ''}" id="btn-toggle-mute" title="${muted ? 'Включить звуки' : 'Отключить звуки'}">${muted ? Icons.bellOff : Icons.bell}</button>
-        <button class="dc-icon-btn" id="btn-open-settings" title="Настройки пользователя">${Icons.settings}</button>
+        <button class="dc-icon-btn ${ghost ? 'ghost-on' : ''}" id="btn-toggle-ghost" title="${esc(t('ghostTip'))}">${Icons.ghost}</button>
+        <button class="dc-icon-btn ${muted ? 'muted-on' : ''}" id="btn-toggle-mute" title="${esc(muted ? t('unmuteSounds') : t('muteSounds'))}">${muted ? Icons.bellOff : Icons.bell}</button>
+        <button class="dc-icon-btn" id="btn-open-settings" title="${esc(t('userSettings'))}">${Icons.settings}</button>
       </div>
     </div>
   `;
@@ -349,20 +353,20 @@ function renderHeader({ animate = false } = {}) {
     </div>
     <div class="dc-header-right">
       ${state.settings.ghostMode && chat.unread > 0 ? `
-        <button class="dc-icon-btn" id="btn-mark-read" title="Отправить галочки прочтения вручную (${chat.unread})">
+        <button class="dc-icon-btn" id="btn-mark-read" title="${esc(t('markReadTip'))} (${chat.unread})">
           ${Icons.checkDouble}
         </button>
       ` : ''}
-      <button class="dc-icon-btn ${state.activePopover === 'pins' ? 'active' : ''}" id="btn-pins" title="Закреплённые сообщения">
+      <button class="dc-icon-btn ${state.activePopover === 'pins' ? 'active' : ''}" id="btn-pins" title="${esc(t('pinsTitle'))}">
         ${Icons.pin}
       </button>
-      <button class="dc-icon-btn ${state.settings.showMembers && !state.searchQuery ? 'active' : ''}" id="btn-toggle-members" title="Список участников / профиль">
+      <button class="dc-icon-btn ${state.settings.showMembers && !state.searchQuery ? 'active' : ''}" id="btn-toggle-members" title="${esc(t('membersTitle'))}">
         ${Icons.members}
       </button>
       <div class="dc-search-box ${state.searchQuery ? 'has-query' : ''}">
-        <input type="text" id="dc-header-search" class="dc-search-input" placeholder="Поиск" value="${esc(state.searchQuery)}" />
+        <input type="text" id="dc-header-search" class="dc-search-input" placeholder="${esc(t('searchPlaceholder'))}" value="${esc(state.searchQuery)}" />
         ${state.searchQuery
-          ? `<button class="dc-search-clear" id="btn-search-clear" title="Очистить">${Icons.close}</button>`
+          ? `<button class="dc-search-clear" id="btn-search-clear" title="${esc(t('clear'))}">${Icons.close}</button>`
           : `<span class="dc-search-icon">${Icons.search}</span>`
         }
       </div>
@@ -385,14 +389,14 @@ function renderMessages({ scrollToBottom = false, animateFeed = false } = {}) {
 
   const input = document.getElementById('dc-input');
   input.placeholder = chat.type === 'dm'
-    ? `Написать @${chat.name}`
+    ? t('writeDm', { name: chat.name })
     : chat.type === 'saved'
-      ? 'Написать в Избранное'
-      : `Написать в #${chat.name}`;
+      ? t('writeSaved')
+      : t('writeChannel', { name: chat.name });
 
   const typingEl = document.getElementById('dc-typing');
   typingEl.innerHTML = chat.typing
-    ? `<span class="dc-dots"><span></span><span></span><span></span></span><span><strong>${esc(chat.typing)}</strong> печатает...</span>`
+    ? `<span class="dc-dots"><span></span><span></span><span></span></span><span>${esc(t('typing', { name: chat.typing }))}</span>`
     : '';
 
   const welcomeIcon = chat.type === 'dm'
@@ -402,8 +406,8 @@ function renderMessages({ scrollToBottom = false, animateFeed = false } = {}) {
   let html = `
     <div class="dc-welcome">
       ${welcomeIcon}
-      <h2>${chat.type === 'group' ? `Добро пожаловать в #${esc(chat.name)}!` : esc(chat.name)}</h2>
-      <p>${esc(chat.topic || 'Это самое начало истории сообщений.')}</p>
+      <h2>${chat.type === 'group' ? esc(t('welcomeGroup', { name: chat.name })) : esc(chat.name)}</h2>
+      <p>${esc(chat.topic || t('welcomeSub'))}</p>
     </div>
   `;
 
@@ -417,7 +421,7 @@ function renderMessages({ scrollToBottom = false, animateFeed = false } = {}) {
       lastAuthor = null;
     }
     if (m.isFirstUnread && chat.unread > 0) {
-      html += `<div class="dc-divider new-unread"><span class="new-pill">НОВОЕ</span></div>`;
+      html += `<div class="dc-divider new-unread"><span class="new-pill">${esc(t('newDivider'))}</span></div>`;
       lastAuthor = null;
     }
     const isStart = m.authorId !== lastAuthor || Boolean(m.replyTo);
@@ -478,17 +482,17 @@ function renderMessageRow(m, isStart) {
   ` : '';
 
   const editedTag = m.edited
-    ? `<button class="dc-edited-tag" data-toggle-hist="${m.id}" title="История правок">(изменено)</button>`
+    ? `<button class="dc-edited-tag" data-toggle-hist="${m.id}" title="${esc(t('editedTip'))}">${esc(t('editedTag'))}</button>`
     : '';
   const deletedTag = m.deleted
-    ? `<span class="dc-deleted-tag" title="Сохранено локальным кэшем">(удалено · ${esc(m.deletedAt || m.shortTime)})</span>`
+    ? `<span class="dc-deleted-tag" title="${esc(t('deletedTip'))}">${esc(t('deletedTag', { time: m.deletedAt || m.shortTime }))}</span>`
     : '';
 
   const codeHtml = m.codeBlock ? `
     <div class="dc-codeblock">
       <div class="dc-codeblock-top">
         <span>${esc(m.codeBlock.lang)}</span>
-        <button data-copy-code="${m.id}" style="color:var(--interactive-normal);font-size:11px">Копировать</button>
+        <button data-copy-code="${m.id}" style="color:var(--interactive-normal);font-size:11px">${esc(t('copy'))}</button>
       </div>
       <pre><code>${esc(m.codeBlock.code)}</code></pre>
     </div>
@@ -549,9 +553,9 @@ function renderMessageRow(m, isStart) {
         <button class="dc-tb-btn" data-react-msg="${m.id}" data-react-emoji="🔥" title="🔥">🔥</button>
         <button class="dc-tb-btn" data-react-msg="${m.id}" data-react-emoji="❤️" title="❤️">❤️</button>
         <div class="dc-tb-sep"></div>
-        <button class="dc-tb-btn" data-reply-msg="${m.id}" title="Ответить">${Icons.reply}</button>
-        ${m.authorId === 'me' && !m.deleted ? `<button class="dc-tb-btn" data-edit-msg="${m.id}" title="Изменить">${Icons.edit}</button>` : ''}
-        <button class="dc-tb-btn" data-open-more="${m.id}" title="Ещё">${Icons.more}</button>
+        <button class="dc-tb-btn" data-reply-msg="${m.id}" title="${esc(t('reply'))}">${Icons.reply}</button>
+        ${m.authorId === 'me' && !m.deleted ? `<button class="dc-tb-btn" data-edit-msg="${m.id}" title="${esc(t('editMsg'))}">${Icons.edit}</button>` : ''}
+        <button class="dc-tb-btn" data-open-more="${m.id}" title="${esc(t('more'))}">${Icons.more}</button>
       </div>
       ${replyHtml}
       ${avatarHtml}
@@ -604,7 +608,7 @@ function renderRightPanel({ animate = false } = {}) {
       `).join('')}
     ` : '';
 
-    el.innerHTML = groupHtml('В сети', online) + groupHtml('Не в сети', offline, true);
+    el.innerHTML = groupHtml(t('membersOnline'), online) + groupHtml(t('membersOffline'), offline, true);
     return;
   }
 
@@ -615,7 +619,7 @@ function renderRightPanel({ animate = false } = {}) {
         <div class="dc-dm-banner" style="background:linear-gradient(135deg, ${u.banner || u.color}, ${u.color})"></div>
         <div class="dc-dm-head-row">
           <div class="dc-dm-avatar-wrap">${renderAvatarSVG({ initials: u.initials, color: u.color, status: u.status, size: 70 })}</div>
-          <div class="dc-popout-badges" title="Значки Telecord">
+          <div class="dc-popout-badges">
             <span>🦀</span><span>⚡</span>
           </div>
         </div>
@@ -624,11 +628,11 @@ function renderRightPanel({ animate = false } = {}) {
           <div class="dc-dm-handle">${esc(u.handle)}</div>
         </div>
         <div class="dc-dm-card">
-          <div class="dc-dm-section-label">О себе</div>
-          <div class="dc-dm-bio">${esc(u.bio || 'Пользователь Telegram')}</div>
+          <div class="dc-dm-section-label">${esc(t('aboutMe'))}</div>
+          <div class="dc-dm-bio">${esc(u.bio || 'Telegram')}</div>
           ${u.activity ? `
             <div class="dc-popout-sep"></div>
-            <div class="dc-dm-section-label">Активность</div>
+            <div class="dc-dm-section-label">${esc(t('activity'))}</div>
             <div class="dc-dm-bio">${esc(u.activity)}</div>
           ` : ''}
         </div>
@@ -660,18 +664,18 @@ function renderSearchPanel(el) {
   el.innerHTML = `
     <div class="dc-search-pane-head">
       <div class="dc-search-pane-top">
-        <span>Найдено: ${hits.length}</span>
-        <button id="btn-search-clear" style="color:var(--text-muted);font-size:12px">Закрыть</button>
+        <span>${esc(t('foundCount', { n: hits.length }))}</span>
+        <button id="btn-search-clear" style="color:var(--text-muted);font-size:12px">${esc(t('close'))}</button>
       </div>
       <div class="dc-search-chips">
-        <button class="dc-chip ${state.searchFilter === 'all' ? 'active' : ''}" data-sfilter="all">Все</button>
-        <button class="dc-chip ${state.searchFilter === 'deleted' ? 'active' : ''}" data-sfilter="deleted">Удалённые</button>
-        <button class="dc-chip ${state.searchFilter === 'edited' ? 'active' : ''}" data-sfilter="edited">Изменённые</button>
+        <button class="dc-chip ${state.searchFilter === 'all' ? 'active' : ''}" data-sfilter="all">${esc(t('filterAll'))}</button>
+        <button class="dc-chip ${state.searchFilter === 'deleted' ? 'active' : ''}" data-sfilter="deleted">${esc(t('filterDeleted'))}</button>
+        <button class="dc-chip ${state.searchFilter === 'edited' ? 'active' : ''}" data-sfilter="edited">${esc(t('filterEdited'))}</button>
       </div>
     </div>
     <div>
       ${hits.length === 0
-        ? `<div style="padding:32px 16px;text-align:center;color:var(--text-muted);font-size:13.5px">Совпадений не найдено</div>`
+        ? `<div style="padding:32px 16px;text-align:center;color:var(--text-muted);font-size:13.5px">${esc(t('noMatches'))}</div>`
         : hits.map((m, i) => {
             const u = getUser(m.authorId);
             return `
@@ -703,10 +707,10 @@ function renderHeaderPopover() {
     const chat = getActiveChat();
     const pins = (state.messagesByChat[chat.id] || []).filter(m => m.pinned);
     pop.innerHTML = `
-      <div class="dc-popover-head"><span class="dc-popover-title">Закреплённые сообщения</span></div>
+      <div class="dc-popover-head"><span class="dc-popover-title">${esc(t('pinsTitle'))}</span></div>
       <div class="dc-popover-body scroller">
         ${pins.length === 0
-          ? `<div style="padding:32px;text-align:center;color:var(--text-muted);font-size:14px">В этом чате пока нет закрепов.</div>`
+          ? `<div style="padding:32px;text-align:center;color:var(--text-muted);font-size:14px">${esc(t('noPins'))}</div>`
           : pins.map(m => {
               const u = getUser(m.authorId);
               return `
@@ -731,13 +735,13 @@ function renderHeaderPopover() {
   pop.innerHTML = `
     <div class="dc-popover-head">
       <div class="dc-popover-tabs">
-        <button class="dc-popover-tab ${state.inboxTab === 'deleted' ? 'active' : ''}" data-inbox-tab="deleted">Удалёнки (${deleted.length})</button>
-        <button class="dc-popover-tab ${state.inboxTab === 'edited' ? 'active' : ''}" data-inbox-tab="edited">Правки (${edited.length})</button>
+        <button class="dc-popover-tab ${state.inboxTab === 'deleted' ? 'active' : ''}" data-inbox-tab="deleted">${esc(t('deletedTab', { n: deleted.length }))}</button>
+        <button class="dc-popover-tab ${state.inboxTab === 'edited' ? 'active' : ''}" data-inbox-tab="edited">${esc(t('editedTab', { n: edited.length }))}</button>
       </div>
     </div>
     <div class="dc-popover-body scroller">
       ${items.length === 0
-        ? `<div style="padding:32px;text-align:center;color:var(--text-muted);font-size:14px">Пока пусто.</div>`
+        ? `<div style="padding:32px;text-align:center;color:var(--text-muted);font-size:14px">${esc(t('emptyHere'))}</div>`
         : items.map((m, i) => {
             const u = getUser(m.authorId);
             return `
@@ -783,14 +787,14 @@ function openUserPopout(userId, anchorEl) {
       <div class="dc-popout-sep"></div>
       ${u.bio ? `<div class="dc-popout-bio">${esc(u.bio)}</div>` : ''}
       ${u.role ? `
-        <div class="dc-popout-label">Роли</div>
+        <div class="dc-popout-label">${esc(t('roles'))}</div>
         <div style="margin-bottom:10px;display:flex;gap:4px;flex-wrap:wrap">
           <span class="dc-role-pill"><span class="dc-role-dot" style="background:${u.roleColor || '#5865f2'}"></span>${esc(u.role)}</span>
         </div>
       ` : ''}
-      <div class="dc-popout-label">Заметка</div>
-      <input class="dc-popout-note" data-user-note="${u.id}" value="${esc(note)}" placeholder="Нажмите, чтобы добавить заметку" />
-      ${u.id !== 'me' ? `<input class="dc-popout-msg-input" data-quick-dm="${u.id}" placeholder="Написать @${esc(u.name)}" />` : ''}
+      <div class="dc-popout-label">${esc(t('note'))}</div>
+      <input class="dc-popout-note" data-user-note="${u.id}" value="${esc(note)}" placeholder="${esc(t('notePlaceholder'))}" />
+      ${u.id !== 'me' ? `<input class="dc-popout-msg-input" data-quick-dm="${u.id}" placeholder="${esc(t('writeDm', { name: u.name }))}" />` : ''}
     </div>
   `;
 
@@ -812,14 +816,14 @@ function openContextMenu(e, msg) {
   e.preventDefault();
   const menu = document.getElementById('dc-ctx-menu');
   const actions = [
-    { label: 'Ответить', icon: Icons.reply, fn: () => { state.replyToMsg = msg; state.editingMsg = null; renderComposerBar({ animate: true }); document.getElementById('dc-input').focus(); } },
-    { label: 'Копировать текст', icon: Icons.copy, fn: () => { navigator.clipboard?.writeText(msg.text); toast('Текст скопирован'); } },
-    { label: msg.pinned ? 'Открепить сообщение' : 'Закрепить сообщение', icon: Icons.pin, fn: () => { backend.togglePin(msg.chatId, msg.id); toast(msg.pinned ? 'Закреплено' : 'Откреплено'); } },
+    { label: t('reply'), icon: Icons.reply, fn: () => { state.replyToMsg = msg; state.editingMsg = null; renderComposerBar({ animate: true }); document.getElementById('dc-input').focus(); } },
+    { label: t('copyText'), icon: Icons.copy, fn: () => { navigator.clipboard?.writeText(msg.text); toast(t('textCopied')); } },
+    { label: msg.pinned ? t('unpinMsg') : t('pinMsg'), icon: Icons.pin, fn: () => { backend.togglePin(msg.chatId, msg.id); toast(msg.pinned ? t('pinnedToast') : t('unpinnedToast')); } },
   ];
 
   if (msg.authorId === 'me' && !msg.deleted) {
     actions.push({
-      label: 'Изменить сообщение',
+      label: t('editMsg'),
       icon: Icons.edit,
       fn: () => {
         state.editingMsg = msg;
@@ -835,7 +839,7 @@ function openContextMenu(e, msg) {
 
   if (msg.editHistory?.length) {
     actions.push({
-      label: 'История редактирований',
+      label: t('editHistory'),
       icon: Icons.history,
       fn: () => {
         if (state.expandedHistoryIds.has(msg.id)) state.expandedHistoryIds.delete(msg.id);
@@ -848,7 +852,7 @@ function openContextMenu(e, msg) {
   if (!msg.deleted) {
     actions.push({ sep: true });
     actions.push({
-      label: msg.authorId === 'me' ? 'Удалить сообщение' : 'Симулировать удаление',
+      label: msg.authorId === 'me' ? t('deleteMsg') : t('simulateDelete'),
       icon: Icons.trash,
       danger: true,
       fn: async () => {
@@ -860,7 +864,7 @@ function openContextMenu(e, msg) {
             msg.deletedAt = deletedAt;
             state.lastDeletedMsgId = msg.id;
           } catch (err) {
-            toast(`Ошибка удаления: ${err}`);
+            toast(`${err}`);
             return;
           }
         } else {
@@ -868,7 +872,7 @@ function openContextMenu(e, msg) {
         }
         renderMessages();
         renderTopbar();
-        toast('Удаление перехвачено — сообщение оставлено в кэше');
+        toast(t('toastDeletedCaught'));
       },
     });
   }
@@ -917,9 +921,9 @@ function renderComposerBar({ animate = false } = {}) {
     bar.classList.remove('hidden');
     if (animate) { void bar.offsetWidth; bar.classList.add('anim-in'); }
     bar.innerHTML = `
-      <span>Редактирование сообщения <span style="opacity:0.65">· ESC для отмены</span></span>
-      <button type="button" id="btn-cancel-bar" style="color:var(--interactive-normal);display:inline-flex;align-items:center;gap:4px;font-size:12px" title="Отменить редактирование (ESC)">
-        <span>Отмена</span>
+      <span>${esc(t('editingMsg'))} <span style="opacity:0.65">${esc(t('escToCancel'))}</span></span>
+      <button type="button" id="btn-cancel-bar" style="color:var(--interactive-normal);display:inline-flex;align-items:center;gap:4px;font-size:12px" title="${esc(t('cancel'))}">
+        <span>${esc(t('cancel'))}</span>
         <span style="width:16px;height:16px;display:inline-flex">${Icons.close}</span>
       </button>
     `;
@@ -928,8 +932,8 @@ function renderComposerBar({ animate = false } = {}) {
     bar.classList.remove('hidden');
     if (animate) { void bar.offsetWidth; bar.classList.add('anim-in'); }
     bar.innerHTML = `
-      <span>Ответ пользователю <strong>${esc(u.name)}</strong></span>
-      <button type="button" id="btn-cancel-bar" style="color:var(--interactive-normal);width:20px;height:20px;display:inline-flex;align-items:center;justify-content:center" title="Отменить ответ (ESC)">${Icons.close}</button>
+      <span>${esc(t('replyTo', { name: u.name }))}</span>
+      <button type="button" id="btn-cancel-bar" style="color:var(--interactive-normal);width:20px;height:20px;display:inline-flex;align-items:center;justify-content:center" title="${esc(t('cancel'))}">${Icons.close}</button>
     `;
   } else {
     bar.classList.add('hidden');
@@ -1004,95 +1008,117 @@ function renderSettings() {
   let body = '';
 
   if (state.settingsTab === 'appearance') {
+    const themes = getThemesList();
     body = `
-      <h2 class="dc-s-h2">Внешний вид</h2>
-      <p class="dc-s-lead">Все 4 официальные темы Discord 2026 (Dark, Ash, Onyx, Light) + 3 пресета плотности UI и живой CSS.</p>
+      <h2 class="dc-s-h2">${esc(t('settingsAppearance'))}</h2>
+      <p class="dc-s-lead">${esc(t('appearanceLead'))}</p>
       <div class="dc-s-card">
-        <div class="dc-s-title" style="margin-bottom:10px">Тема</div>
+        <div class="dc-s-title" style="margin-bottom:10px">${esc(t('themeHeading'))}</div>
         <div class="dc-theme-grid">
-          ${THEMES.map(t => `
-            <button class="dc-theme-opt ${s.theme === t.id ? 'active' : ''}" data-theme-set="${t.id}">
+          ${themes.map(th => `
+            <button class="dc-theme-opt ${s.theme === th.id ? 'active' : ''}" data-theme-set="${th.id}">
               <div style="display:flex;gap:5px;margin-bottom:8px">
-                <span style="width:20px;height:20px;border-radius:50%;background:${t.side};border:1px solid rgba(128,128,128,0.35)"></span>
-                <span style="width:20px;height:20px;border-radius:50%;background:${t.bg};border:1px solid rgba(128,128,128,0.35)"></span>
+                <span style="width:20px;height:20px;border-radius:50%;background:${th.side};border:1px solid rgba(128,128,128,0.35)"></span>
+                <span style="width:20px;height:20px;border-radius:50%;background:${th.bg};border:1px solid rgba(128,128,128,0.35)"></span>
               </div>
-              <div style="font-weight:600;color:var(--header-primary);font-size:13.5px">${t.name}</div>
-              <div style="font-size:11.5px;color:var(--text-muted);margin-top:2px">${t.desc}</div>
+              <div style="font-weight:600;color:var(--header-primary);font-size:13.5px">${esc(th.name)}</div>
+              <div style="font-size:11.5px;color:var(--text-muted);margin-top:2px">${th.desc}</div>
             </button>
           `).join('')}
         </div>
       </div>
       <div class="dc-s-card">
-        <div class="dc-s-title" style="margin-bottom:10px">Плотность интерфейса (UI Density)</div>
+        <div class="dc-s-title" style="margin-bottom:10px">${esc(t('densityHeading'))}</div>
         <div class="dc-density-grid">
-          <button class="dc-density-btn ${s.density === 'compact' ? 'active' : ''}" data-density-set="compact">Компактная</button>
-          <button class="dc-density-btn ${s.density === 'default' ? 'active' : ''}" data-density-set="default">Обычная</button>
-          <button class="dc-density-btn ${s.density === 'spacious' ? 'active' : ''}" data-density-set="spacious">Просторная</button>
+          <button class="dc-density-btn ${s.density === 'compact' ? 'active' : ''}" data-density-set="compact">${esc(t('densityCompact'))}</button>
+          <button class="dc-density-btn ${s.density === 'default' ? 'active' : ''}" data-density-set="default">${esc(t('densityDefault'))}</button>
+          <button class="dc-density-btn ${s.density === 'spacious' ? 'active' : ''}" data-density-set="spacious">${esc(t('densitySpacious'))}</button>
         </div>
       </div>
       <div class="dc-s-card">
         <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px">
-          <div class="dc-s-title">Точная подстройка цветов панелей</div>
-          <button id="btn-reset-colors" style="font-size:12px;color:var(--text-link)">Сбросить</button>
+          <div class="dc-s-title">${esc(t('panelColorsHeading'))}</div>
+          <button id="btn-reset-colors" style="font-size:12px;color:var(--text-link)">${esc(t('reset'))}</button>
         </div>
         <div class="dc-color-grid">
-          <label class="dc-color-tile"><span>Рельса / верх</span><input type="color" data-color-key="rail" value="${s.customColors?.rail || '#121214'}" /></label>
-          <label class="dc-color-tile"><span>Левый сайдбар</span><input type="color" data-color-key="sidebar" value="${s.customColors?.sidebar || '#121214'}" /></label>
-          <label class="dc-color-tile"><span>Фон чата</span><input type="color" data-color-key="chat" value="${s.customColors?.chat || '#1a1a1e'}" /></label>
-          <label class="dc-color-tile"><span>Правый сайдбар</span><input type="color" data-color-key="members" value="${s.customColors?.members || '#1a1a1e'}" /></label>
+          <label class="dc-color-tile"><span>${esc(t('colorRail'))}</span><input type="color" data-color-key="rail" value="${s.customColors?.rail || '#121214'}" /></label>
+          <label class="dc-color-tile"><span>${esc(t('colorSidebar'))}</span><input type="color" data-color-key="sidebar" value="${s.customColors?.sidebar || '#121214'}" /></label>
+          <label class="dc-color-tile"><span>${esc(t('colorChat'))}</span><input type="color" data-color-key="chat" value="${s.customColors?.chat || '#1a1a1e'}" /></label>
+          <label class="dc-color-tile"><span>${esc(t('colorMembers'))}</span><input type="color" data-color-key="members" value="${s.customColors?.members || '#1a1a1e'}" /></label>
         </div>
       </div>
       <div class="dc-s-card">
-        <div class="dc-s-title" style="margin-bottom:8px">Кастомный CSS</div>
-        <textarea class="dc-css-area" id="dc-css-input" placeholder="/* Любой CSS применяется мгновенно */">${esc(s.customCss)}</textarea>
+        <div class="dc-s-title" style="margin-bottom:8px">${esc(t('customCssHeading'))}</div>
+        <textarea class="dc-css-area" id="dc-css-input" placeholder="${esc(t('customCssPlaceholder'))}">${esc(s.customCss)}</textarea>
       </div>
     `;
   } else if (state.settingsTab === 'logger') {
     body = `
-      <h2 class="dc-s-h2">Удалёнки и история правок</h2>
-      <p class="dc-s-lead">Локальный SQLite-кэш в стиле Vencord MessageLogger / AyuGram.</p>
+      <h2 class="dc-s-h2">${esc(t('settingsLogger'))}</h2>
+      <p class="dc-s-lead">${esc(t('loggerLead'))}</p>
       <div class="dc-s-card">
         <div class="dc-s-row">
-          <div><div class="dc-s-title">Сохранять удалённые сообщения собеседников</div><div class="dc-s-desc">Лёгкая красная подсветка и тег (удалено).</div></div>
+          <div><div class="dc-s-title">${esc(t('saveDelOthers'))}</div><div class="dc-s-desc">${esc(t('saveDelOthersDesc'))}</div></div>
           <button class="dc-switch ${s.saveDeletedOthers ? 'on' : ''}" data-set-bool="saveDeletedOthers"></button>
         </div>
         <div class="dc-s-row">
-          <div><div class="dc-s-title">Сохранять свои удалённые сообщения</div><div class="dc-s-desc">Оставляет в ленте сообщения, удалённые вами.</div></div>
+          <div><div class="dc-s-title">${esc(t('saveDelSelf'))}</div><div class="dc-s-desc">${esc(t('saveDelSelfDesc'))}</div></div>
           <button class="dc-switch ${s.saveDeletedSelf ? 'on' : ''}" data-set-bool="saveDeletedSelf"></button>
         </div>
         <div class="dc-s-row">
-          <div><div class="dc-s-title">История редактирований</div><div class="dc-s-desc">Клик по (изменено) раскрывает прошлые версии.</div></div>
+          <div><div class="dc-s-title">${esc(t('saveEditHist'))}</div><div class="dc-s-desc">${esc(t('saveEditHistDesc'))}</div></div>
           <button class="dc-switch ${s.saveEditHistory ? 'on' : ''}" data-set-bool="saveEditHistory"></button>
         </div>
         <div class="dc-s-row">
-          <div><div class="dc-s-title">Зачёркивать текст удалёнок</div><div class="dc-s-desc">Линия зачёркивания поверх текста удалённых сообщений.</div></div>
+          <div><div class="dc-s-title">${esc(t('strikeDelText'))}</div><div class="dc-s-desc">${esc(t('strikeDelTextDesc'))}</div></div>
           <button class="dc-switch ${s.strikeDeletedText ? 'on' : ''}" data-set-bool="strikeDeletedText"></button>
         </div>
       </div>
     `;
   } else if (state.settingsTab === 'ghost') {
     body = `
-      <h2 class="dc-s-h2">Режим призрака (Ghost Mode)</h2>
-      <p class="dc-s-lead">Скрывает статус прочтения, «печатает...» и онлайн в Telegram.</p>
+      <h2 class="dc-s-h2">${esc(t('settingsGhost'))}</h2>
+      <p class="dc-s-lead">${esc(t('ghostLead'))}</p>
       <div class="dc-s-card">
         <div class="dc-s-row">
-          <div><div class="dc-s-title">Включить Ghost Mode</div><div class="dc-s-desc">Дублируется кнопкой призрака в плавающем доке.</div></div>
+          <div><div class="dc-s-title">${esc(t('enableGhost'))}</div><div class="dc-s-desc">${esc(t('enableGhostDesc'))}</div></div>
           <button class="dc-switch purple ${s.ghostMode ? 'on' : ''}" data-set-bool="ghostMode"></button>
         </div>
         <div class="dc-s-row">
-          <div><div class="dc-s-title">Не читать сообщения автоматически</div><div class="dc-s-desc">В шапке чата появляется кнопка ручного прочтения.</div></div>
+          <div><div class="dc-s-title">${esc(t('ghostNoRead'))}</div><div class="dc-s-desc">${esc(t('ghostNoReadDesc'))}</div></div>
           <button class="dc-switch purple ${s.ghostNoRead ? 'on' : ''}" data-set-bool="ghostNoRead"></button>
         </div>
         <div class="dc-s-row">
-          <div><div class="dc-s-title">Не отправлять статус «печатает...»</div><div class="dc-s-desc">Блокирует отправку typing actions.</div></div>
+          <div><div class="dc-s-title">${esc(t('ghostNoTyping'))}</div><div class="dc-s-desc">${esc(t('ghostNoTypingDesc'))}</div></div>
           <button class="dc-switch purple ${s.ghostNoTyping ? 'on' : ''}" data-set-bool="ghostNoTyping"></button>
         </div>
       </div>
     `;
+  } else if (state.settingsTab === 'language') {
+    body = `
+      <h2 class="dc-s-h2">${esc(t('langHeading'))}</h2>
+      <p class="dc-s-lead">${esc(t('langLead'))}</p>
+      <div class="dc-s-card">
+        ${LANGUAGES.map(l => `
+          <button class="dc-s-row" style="width:100%;text-align:left;cursor:pointer" data-lang-set="${l.code}">
+            <div style="display:flex;align-items:center;gap:12px">
+              <span style="padding:3px 7px;border-radius:4px;background:var(--bg-base-lower);border:1px solid var(--border-subtle);font-family:var(--font-mono);font-size:11.5px;font-weight:700;color:var(--header-primary)">${l.badge}</span>
+              <div>
+                <div class="dc-s-title">${esc(l.native)}</div>
+                <div class="dc-s-desc">${esc(l.name)}</div>
+              </div>
+            </div>
+            <span style="width:18px;height:18px;border-radius:50%;border:2px solid ${s.lang === l.code ? 'var(--brand)' : 'var(--text-muted)'};display:inline-flex;align-items:center;justify-content:center">
+              ${s.lang === l.code ? '<span style="width:10px;height:10px;border-radius:50%;background:var(--brand)"></span>' : ''}
+            </span>
+          </button>
+        `).join('')}
+      </div>
+    `;
   } else {
     body = `
-      <h2 class="dc-s-h2">Telegram MTProto (Rust + Tauri)</h2>
-      <p class="dc-s-lead">Подключаем <code>grammers-client</code> и <code>rusqlite</code> в <code>src-tauri</code>.</p>
+      <h2 class="dc-s-h2">${esc(t('settingsTelegramApi'))}</h2>
+      <p class="dc-s-lead">${esc(t('mtprotoLead'))}</p>
       <div class="dc-s-card">
         <div style="margin-bottom:12px">
           <div style="font-size:12px;font-weight:700;color:var(--text-muted);margin-bottom:6px">API ID</div>
@@ -1100,12 +1126,12 @@ function renderSettings() {
         </div>
         <div style="margin-bottom:14px">
           <div style="font-size:12px;font-weight:700;color:var(--text-muted);margin-bottom:6px">API HASH</div>
-          <input id="inp-api-hash" type="password" class="dc-popout-msg-input" style="margin:0" value="${esc(s.apiHash)}" placeholder="32-символьный хэш с my.telegram.org" />
+          <input id="inp-api-hash" type="password" class="dc-popout-msg-input" style="margin:0" value="${esc(s.apiHash)}" placeholder="32-char hex hash" />
         </div>
         <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
-          <button class="dc-btn-primary" id="btn-save-api">Сохранить</button>
-          <button class="dc-btn-primary" id="btn-open-auth" style="background:var(--bg-surface-highest)">Войти в Telegram</button>
-          <span style="font-size:12px;color:var(--text-muted)">${isTauriRuntime() ? 'Tauri IPC активен' : 'Режим браузерного превью'}</span>
+          <button class="dc-btn-primary" id="btn-save-api">${esc(t('save'))}</button>
+          <button class="dc-btn-primary" id="btn-open-auth" style="background:var(--bg-surface-highest)">${esc(t('loginTelegram'))}</button>
+          <span style="font-size:12px;color:var(--text-muted)">${esc(isTauriRuntime() ? t('runtimeTauri') : t('runtimePreview'))}</span>
         </div>
       </div>
     `;
@@ -1115,11 +1141,12 @@ function renderSettings() {
     <div class="dc-settings-nav scroller">
       <div class="dc-settings-nav-box">
         <div class="dc-settings-cat">Telecord</div>
-        <button class="dc-settings-tab ${state.settingsTab === 'appearance' ? 'active' : ''}" data-stab="appearance">Внешний вид</button>
-        <button class="dc-settings-tab ${state.settingsTab === 'logger' ? 'active' : ''}" data-stab="logger">Удалёнки и правки</button>
-        <button class="dc-settings-tab ${state.settingsTab === 'ghost' ? 'active' : ''}" data-stab="ghost">Режим призрака</button>
-        <div class="dc-settings-cat">Подключение</div>
-        <button class="dc-settings-tab ${state.settingsTab === 'mtproto' ? 'active' : ''}" data-stab="mtproto">Telegram API</button>
+        <button class="dc-settings-tab ${state.settingsTab === 'appearance' ? 'active' : ''}" data-stab="appearance">${esc(t('settingsAppearance'))}</button>
+        <button class="dc-settings-tab ${state.settingsTab === 'logger' ? 'active' : ''}" data-stab="logger">${esc(t('settingsLogger'))}</button>
+        <button class="dc-settings-tab ${state.settingsTab === 'ghost' ? 'active' : ''}" data-stab="ghost">${esc(t('settingsGhost'))}</button>
+        <button class="dc-settings-tab ${state.settingsTab === 'language' ? 'active' : ''}" data-stab="language">${esc(t('settingsLanguage'))}</button>
+        <div class="dc-settings-cat">${esc(t('settingsConnection'))}</div>
+        <button class="dc-settings-tab ${state.settingsTab === 'mtproto' ? 'active' : ''}" data-stab="mtproto">${esc(t('settingsTelegramApi'))}</button>
       </div>
     </div>
     <div class="dc-settings-main scroller">
@@ -1224,6 +1251,30 @@ function renderAll(opts = {}) {
   renderComposerBar();
 }
 
+function syncStaticLocalizedText() {
+  const qsInp = document.getElementById('dc-qs-input');
+  if (qsInp) qsInp.placeholder = t('qsPlaceholder');
+  const qsFoot = document.querySelector('.dc-qs-footer');
+  if (qsFoot) qsFoot.innerHTML = `<strong>${esc(t('qsTipPrefix'))}</strong> ${esc(t('qsTipBody'))}`;
+  const jump = document.getElementById('dc-jump-bar');
+  if (jump) jump.innerHTML = `<span>${esc(t('jumpOld'))}</span><strong>${esc(t('jumpBottom'))}</strong>`;
+  const ep = document.getElementById('dc-emoji-picker');
+  if (ep) {
+    ep.innerHTML = `
+      <div style="font-size:11px;font-weight:700;color:var(--text-muted);text-transform:uppercase">${esc(t('emojisHeading'))}</div>
+      <div class="dc-emoji-grid">
+        ${EMOJIS.map(em => `<button type="button" class="dc-emoji-cell" data-ins-emoji="${em}">${em}</button>`).join('')}
+      </div>
+    `;
+  }
+  const att = document.getElementById('btn-attach');
+  if (att) att.title = t('attachTip');
+  const sil = document.getElementById('btn-silent');
+  if (sil) sil.title = t('silentTip');
+  const em = document.getElementById('btn-emoji');
+  if (em) em.title = t('emojiTip');
+}
+
 function initStatic() {
   document.getElementById('btn-attach').innerHTML = Icons.plusCircle;
   const emojiBtn = document.getElementById('btn-emoji');
@@ -1232,12 +1283,7 @@ function initStatic() {
     const face = HOVER_FACES[Math.floor(Math.random() * HOVER_FACES.length)];
     emojiBtn.innerHTML = `<span class="dc-emoji-morph">${face}</span>`;
   });
-  document.getElementById('dc-emoji-picker').innerHTML = `
-    <div style="font-size:11px;font-weight:700;color:var(--text-muted);text-transform:uppercase">Эмодзи</div>
-    <div class="dc-emoji-grid">
-      ${EMOJIS.map(em => `<button type="button" class="dc-emoji-cell" data-ins-emoji="${em}">${em}</button>`).join('')}
-    </div>
-  `;
+  syncStaticLocalizedText();
 }
 
 function autoResizeInput() {
@@ -1640,6 +1686,15 @@ function bindEvents() {
       closeSettings();
       return;
     }
+    const langBtn = e.target.closest('[data-lang-set]');
+    if (langBtn) {
+      state.settings.lang = langBtn.dataset.langSet;
+      saveSettings();
+      syncStaticLocalizedText();
+      renderAll();
+      renderSettings();
+      return;
+    }
     const stab = e.target.closest('[data-stab]');
     if (stab) {
       state.settingsTab = stab.dataset.stab;
@@ -1823,50 +1878,50 @@ function renderAuthModal() {
 
   if (authState.step === 'disconnected') {
     body = `
-      <div class="dc-auth-title">Подключение к Telegram</div>
-      <div class="dc-auth-sub">Получи бесплатные <code>api_id</code> и <code>api_hash</code> на <strong>my.telegram.org</strong></div>
+      <div class="dc-auth-title">${esc(t('authConnectTitle'))}</div>
+      <div class="dc-auth-sub">${esc(t('authConnectSub'))}</div>
       <label class="dc-auth-label" for="auth-api-id">API ID</label>
       <input class="dc-popout-msg-input" style="margin:0" id="auth-api-id" value="${esc(s.apiId)}" placeholder="12345678" />
       <label class="dc-auth-label" for="auth-api-hash">API Hash</label>
-      <input class="dc-popout-msg-input" style="margin:0" id="auth-api-hash" type="password" value="${esc(s.apiHash)}" placeholder="32-символьный хэш" />
-      <button class="dc-auth-btn-full" id="btn-auth-submit" ${authState.busy ? 'disabled' : ''}>${authState.busy ? 'Подключение...' : 'Продолжить'}</button>
+      <input class="dc-popout-msg-input" style="margin:0" id="auth-api-hash" type="password" value="${esc(s.apiHash)}" placeholder="32-char hex hash" />
+      <button class="dc-auth-btn-full" id="btn-auth-submit" ${authState.busy ? 'disabled' : ''}>${esc(authState.busy ? t('authConnecting') : t('authContinue'))}</button>
     `;
   } else if (authState.step === 'needPhone') {
     body = `
-      <div class="dc-auth-title">Вход по номеру</div>
-      <div class="dc-auth-sub">Введи номер телефона в международном формате, чтобы получить код в Telegram.</div>
-      <label class="dc-auth-label" for="auth-phone">Номер телефона</label>
-      <input class="dc-popout-msg-input" style="margin:0" id="auth-phone" value="${esc(authState.phone)}" placeholder="+7 999 123 45 67" />
-      <button class="dc-auth-btn-full" id="btn-auth-submit" ${authState.busy ? 'disabled' : ''}>${authState.busy ? 'Отправка кода...' : 'Получить код'}</button>
+      <div class="dc-auth-title">${esc(t('authPhoneTitle'))}</div>
+      <div class="dc-auth-sub">${esc(t('authPhoneSub'))}</div>
+      <label class="dc-auth-label" for="auth-phone">${esc(t('authPhoneLabel'))}</label>
+      <input class="dc-popout-msg-input" style="margin:0" id="auth-phone" value="${esc(authState.phone)}" placeholder="+1 555 123 4567" />
+      <button class="dc-auth-btn-full" id="btn-auth-submit" ${authState.busy ? 'disabled' : ''}>${esc(authState.busy ? t('authSending') : t('authSendCode'))}</button>
     `;
   } else if (authState.step === 'needCode') {
     body = `
-      <div class="dc-auth-title">Введи код из Telegram</div>
-      <div class="dc-auth-sub">Код отправлен на <strong>${esc(authState.phone)}</strong></div>
-      <label class="dc-auth-label" for="auth-code">Код подтверждения</label>
+      <div class="dc-auth-title">${esc(t('authCodeTitle'))}</div>
+      <div class="dc-auth-sub">${esc(t('authCodeSub', { phone: authState.phone }))}</div>
+      <label class="dc-auth-label" for="auth-code">${esc(t('authCodeLabel'))}</label>
       <input class="dc-popout-msg-input" style="margin:0" id="auth-code" placeholder="12345" />
-      <button class="dc-auth-btn-full" id="btn-auth-submit" ${authState.busy ? 'disabled' : ''}>${authState.busy ? 'Проверка...' : 'Войти'}</button>
+      <button class="dc-auth-btn-full" id="btn-auth-submit" ${authState.busy ? 'disabled' : ''}>${esc(authState.busy ? t('authChecking') : t('authSignIn'))}</button>
     `;
   } else if (authState.step === 'needPassword') {
     body = `
-      <div class="dc-auth-title">Облачный пароль (2FA)</div>
-      <div class="dc-auth-sub">${authState.hint ? `Подсказка: ${esc(authState.hint)}` : 'Введи пароль двухфакторной аутентификации'}</div>
-      <label class="dc-auth-label" for="auth-pw">Пароль</label>
+      <div class="dc-auth-title">${esc(t('auth2faTitle'))}</div>
+      <div class="dc-auth-sub">${esc(authState.hint ? t('auth2faHint', { hint: authState.hint }) : t('auth2faSub'))}</div>
+      <label class="dc-auth-label" for="auth-pw">${esc(t('authPasswordLabel'))}</label>
       <input class="dc-popout-msg-input" style="margin:0" id="auth-pw" type="password" placeholder="••••••••" />
-      <button class="dc-auth-btn-full" id="btn-auth-submit" ${authState.busy ? 'disabled' : ''}>${authState.busy ? 'Проверка...' : 'Подтвердить'}</button>
+      <button class="dc-auth-btn-full" id="btn-auth-submit" ${authState.busy ? 'disabled' : ''}>${esc(authState.busy ? t('authChecking') : t('authConfirm'))}</button>
     `;
   }
 
   card.innerHTML = `
     ${body}
     ${authState.error ? `<div class="dc-auth-error">${esc(authState.error)}</div>` : ''}
-    ${!isTauriRuntime() ? `<button type="button" id="btn-auth-close" style="width:100%;margin-top:10px;font-size:12.5px;color:var(--text-muted)">Закрыть превью (реальный вход работает в сборке Tauri)</button>` : ''}
+    ${!isTauriRuntime() ? `<button type="button" id="btn-auth-close" style="width:100%;margin-top:10px;font-size:12.5px;color:var(--text-muted)">${esc(t('authPreviewClose'))}</button>` : ''}
   `;
 }
 
 async function handleAuthSubmit() {
   if (!isTauriRuntime()) {
-    authState.error = 'В браузере работает превью дизайна. Собери Tauri через GitHub Actions для живого входа в Telegram!';
+    authState.error = t('authPreviewErr');
     renderAuthModal();
     return;
   }
