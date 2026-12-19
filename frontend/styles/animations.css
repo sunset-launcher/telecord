@@ -1,0 +1,337 @@
+/* =========================================================
+   Telecord — Smooth Slide Animations (Centered, Zero Jank)
+   ========================================================= */
+
+/* --- 0. Every interactive button: strictly centered smooth transform --- */
+.dc-icon-btn,
+.dc-topbar-btn,
+.dc-tb-btn,
+.dc-input-icon,
+.dc-attach-btn,
+.dc-guild-btn,
+.dc-reaction,
+.dc-ctx-react-btn,
+.dc-banner-pill-btn,
+.dc-settings-x {
+  transform-origin: center center;
+}
+.dc-icon-btn svg,
+.dc-topbar-btn svg,
+.dc-tb-btn svg,
+.dc-input-icon svg,
+.dc-attach-btn svg {
+  transform-origin: center center;
+  transition: transform 180ms var(--ease-slide);
+}
+.dc-icon-btn:active,
+.dc-topbar-btn:active,
+.dc-tb-btn:active,
+.dc-input-icon:active {
+  transform: scale(0.93);
+}
+
+/* Centered smooth icon hover motions (no shakes, no off-center jitter!) */
+#btn-open-settings:hover svg { transform: rotate(60deg); }
+.dc-attach-btn:hover svg { transform: rotate(90deg); }
+.dc-tb-btn:hover { transform: scale(1.06); }
+.dc-ctx-react-btn:hover { transform: scale(1.08); }
+
+/* --- 1. Topbar Server Indicator: Slide Down (only on server switch) --- */
+@keyframes slideTopbarIn {
+  from { opacity: 0; transform: translateY(-10px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+.dc-topbar-center.anim-in {
+  animation: slideTopbarIn 220ms var(--ease-slide);
+}
+
+/* --- 2. Sidebar Header & Channel List: Slide Left -> Right (only on server switch) --- */
+@keyframes slideSidebarHeader {
+  from { opacity: 0; transform: translateX(-14px); }
+  to { opacity: 1; transform: translateX(0); }
+}
+@keyframes slideChannelRow {
+  from { opacity: 0; transform: translateX(-16px); }
+  to { opacity: 1; transform: translateX(0); }
+}
+.dc-sidebar.anim-in .dc-sidebar-title,
+.dc-sidebar.anim-in .dc-sidebar-search-btn {
+  animation: slideSidebarHeader 220ms var(--ease-slide);
+}
+.dc-channels.anim-in .dc-ch-row,
+.dc-channels.anim-in .dc-dm-row {
+  animation: slideChannelRow 220ms var(--ease-slide) backwards;
+  animation-delay: calc(var(--i, 0) * 16ms);
+}
+
+/* --- 3. Category Accordion: Smooth Vertical Slide Curtain --- */
+.dc-cat-list-wrap {
+  display: grid;
+  grid-template-rows: 1fr;
+  transition: grid-template-rows 240ms var(--ease-slide), opacity 190ms ease;
+  opacity: 1;
+}
+.dc-cat-list {
+  min-height: 0;
+  overflow: hidden;
+  transition: transform 240ms var(--ease-slide);
+  transform: translateY(0);
+}
+.dc-cat.collapsed .dc-cat-list-wrap {
+  grid-template-rows: 0fr;
+  opacity: 0;
+}
+.dc-cat.collapsed .dc-cat-list {
+  transform: translateY(-8px);
+}
+
+/* --- 4. Chat Header: Slide Left -> Right (only on chat switch) --- */
+@keyframes slideChatHeader {
+  from { opacity: 0; transform: translateX(-14px); }
+  to { opacity: 1; transform: translateX(0); }
+}
+.dc-header-left.anim-in {
+  animation: slideChatHeader 220ms var(--ease-slide);
+}
+
+/* --- 5. Chat Messages View: Slide Bottom -> Up (only on chat switch) --- */
+@keyframes slideChatFeed {
+  from { opacity: 0; transform: translateY(14px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+.dc-messages-inner { animation: none !important; }
+.dc-messages-inner.anim-in {
+  animation: slideChatFeed 220ms var(--ease-slide) !important;
+}
+
+/* --- 6. Newly Sent Message: Smooth Slide Up --- */
+@keyframes slideNewMsg {
+  from { opacity: 0; transform: translateY(12px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+.dc-msg.just-sent {
+  animation: slideNewMsg 220ms var(--ease-slide) !important;
+}
+
+/* --- 7. Anti-Delete Catch: Red Accent Bar Slides Down + Tag Slides Right --- */
+@keyframes slideDeleteBar {
+  from { transform: scaleY(0); }
+  to { transform: scaleY(1); }
+}
+@keyframes slideDeleteTag {
+  from { opacity: 0; transform: translateX(-8px); }
+  to { opacity: 1; transform: translateX(0); }
+}
+.dc-msg.deleted::before { transform-origin: top center; }
+.dc-msg.just-deleted::before { animation: slideDeleteBar 260ms var(--ease-slide); }
+.dc-msg.just-deleted .dc-deleted-tag {
+  display: inline-block;
+  animation: slideDeleteTag 240ms var(--ease-slide);
+}
+
+/* --- 8. Message Hover Toolbar: Smooth Slide Right -> Left --- */
+.dc-msg-toolbar {
+  opacity: 0;
+  pointer-events: none;
+  transform: translateX(10px);
+  transition: opacity 140ms ease, transform 200ms var(--ease-slide);
+}
+.dc-msg:hover .dc-msg-toolbar {
+  opacity: 1;
+  pointer-events: auto;
+  transform: translateX(0);
+}
+
+/* --- 9. Edit History Timeline: Slide Down --- */
+@keyframes slideEditLog {
+  from { opacity: 0; transform: translateY(-8px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+.dc-edit-log { animation: slideEditLog 220ms var(--ease-slide) !important; }
+
+/* --- 10. Right Members / Search Sidebar: Smooth Slide Right <-> Left --- */
+.dc-members {
+  transform: translateX(0);
+  opacity: 1;
+  transition:
+    width 240ms var(--ease-slide),
+    transform 240ms var(--ease-slide),
+    opacity 190ms ease,
+    padding 240ms var(--ease-slide),
+    border-color 190ms ease;
+}
+.dc-members.hidden-panel {
+  display: block !important;
+  width: 0 !important;
+  padding: 0 !important;
+  opacity: 0;
+  transform: translateX(28px);
+  border-left-color: transparent;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+@keyframes slideMemberRow {
+  from { opacity: 0; transform: translateX(14px); }
+  to { opacity: 1; transform: translateX(0); }
+}
+.dc-members.anim-in .dc-member-row {
+  animation: slideMemberRow 220ms var(--ease-slide) backwards;
+  animation-delay: calc(var(--i, 0) * 16ms);
+}
+.dc-members.wide.anim-in { animation: slideSearchDrawer 220ms var(--ease-slide); }
+@keyframes slideSearchDrawer {
+  from { opacity: 0; transform: translateX(24px); }
+  to { opacity: 1; transform: translateX(0); }
+}
+.dc-search-hit {
+  animation: slideMemberRow 200ms var(--ease-slide) backwards;
+  animation-delay: calc(var(--i, 0) * 18ms);
+}
+
+/* --- 11. Settings Split-Slide (Nav slides Left, Content slides Right) --- */
+body.settings-open .dc-layer {
+  transform: translateX(-24px) !important;
+  opacity: 0;
+  transition: transform 240ms var(--ease-slide), opacity 200ms ease;
+}
+.dc-settings {
+  transform: none !important;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 200ms ease;
+}
+.dc-settings.open { opacity: 1; pointer-events: auto; }
+.dc-settings .dc-settings-nav {
+  transform: translateX(-44px);
+  transition: transform 280ms var(--ease-slide);
+}
+.dc-settings.open .dc-settings-nav { transform: translateX(0); }
+.dc-settings .dc-settings-main {
+  transform: translateX(44px);
+  transition: transform 280ms var(--ease-slide);
+}
+.dc-settings.open .dc-settings-main { transform: translateX(0); }
+
+@keyframes slideSettingsTab {
+  from { opacity: 0; transform: translateX(18px); }
+  to { opacity: 1; transform: translateX(0); }
+}
+.dc-settings-body { animation: slideSettingsTab 220ms var(--ease-slide); }
+
+/* --- 12. User Popout: Smooth Directional Slide --- */
+@keyframes slidePopoutRight {
+  from { opacity: 0; transform: translateX(-16px); }
+  to { opacity: 1; transform: translateX(0); }
+}
+@keyframes slidePopoutLeft {
+  from { opacity: 0; transform: translateX(16px); }
+  to { opacity: 1; transform: translateX(0); }
+}
+.dc-popout.from-left { animation: slidePopoutRight 200ms var(--ease-slide) !important; }
+.dc-popout.from-right { animation: slidePopoutLeft 200ms var(--ease-slide) !important; }
+
+/* --- 13. Header Popovers, Context Menu & Quick Switcher: Clean Slide Down --- */
+@keyframes slidePopoverDown {
+  from { opacity: 0; transform: translateY(-16px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+.dc-popover { animation: slidePopoverDown 210ms var(--ease-slide) !important; }
+.dc-popover-card {
+  animation: slideMemberRow 200ms var(--ease-slide) backwards;
+  animation-delay: calc(var(--i, 0) * 18ms);
+}
+.dc-ctx-menu { animation: slidePopoverDown 150ms var(--ease-slide) !important; }
+.dc-qs { animation: slidePopoverDown 220ms var(--ease-slide) !important; }
+.dc-qs-row {
+  animation: slideNewMsg 180ms var(--ease-slide) backwards;
+  animation-delay: calc(var(--i, 0) * 16ms);
+}
+
+/* --- 14. Reply Bar, Ghost Bar, Emoji Picker & Jump Bar: Smooth Slide Up --- */
+@keyframes slideUpDock {
+  from { opacity: 0; transform: translateY(12px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+.dc-reply-bar.anim-in,
+.dc-ghost-bar.anim-in,
+.dc-jump-bar,
+.dc-emoji-picker {
+  animation: slideUpDock 190ms var(--ease-slide) !important;
+}
+
+/* --- 15. Toasts: Smooth Slide In/Out Right --- */
+@keyframes slideToastIn {
+  from { opacity: 0; transform: translateX(40px); }
+  to { opacity: 1; transform: translateX(0); }
+}
+.dc-toast {
+  animation: slideToastIn 220ms var(--ease-slide) !important;
+  transition: transform 200ms var(--ease-slide-out), opacity 180ms ease;
+}
+.dc-toast.leaving { opacity: 0; transform: translateX(40px); }
+
+/* --- 16. Guild Tooltip: Centered Smooth Slide Right --- */
+.dc-guild-item::after {
+  transform: translateX(-10px);
+  transition: opacity 140ms ease, transform 180ms var(--ease-slide);
+}
+.dc-guild-item:hover::after { opacity: 1; transform: translateX(0); }
+
+/* --- 17. Centered Emoji Morph Button (scale strictly around center!) --- */
+.dc-emoji-morph {
+  font-size: 19px;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transform-origin: center center;
+  filter: grayscale(1) opacity(0.78);
+  transform: scale(0.95);
+  transition: transform 180ms var(--ease-slide), filter 160ms ease;
+}
+#btn-emoji:hover .dc-emoji-morph {
+  filter: grayscale(0) opacity(1);
+  transform: scale(1.16);
+}
+
+/* --- 18. Centered Reaction Pop (no off-center jump) --- */
+.dc-reaction.pop {
+  animation: reactCenterPop 220ms var(--ease-slide);
+}
+@keyframes reactCenterPop {
+  0% { transform: scale(0.92); }
+  50% { transform: scale(1.08); }
+  100% { transform: scale(1); }
+}
+
+/* --- 19. Subtle Composer Send Pulse --- */
+@keyframes inputPulse {
+  0% { border-color: var(--brand); }
+  100% { border-color: var(--border-subtle); }
+}
+.dc-input-shell.sent-pulse { animation: inputPulse 280ms var(--ease-slide); }
+
+/* Live Color Pickers */
+.dc-color-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 10px;
+}
+.dc-color-tile {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 10px;
+  border-radius: 6px;
+  background: var(--bg-base-lower);
+  border: 1px solid var(--border-subtle);
+  font-size: 13px;
+}
+.dc-color-tile input[type="color"] {
+  width: 28px;
+  height: 24px;
+  border: none;
+  background: transparent;
+  cursor: pointer;
+}

@@ -1,0 +1,243 @@
+/* =========================================================
+   Telecord — Exact Discord Layered Palette (Sidebars + Chat)
+   ========================================================= */
+
+:root {
+  --font-primary: 'Inter', 'gg sans', 'Noto Sans', 'Helvetica Neue', Helvetica, Arial, sans-serif;
+  --font-mono: 'JetBrains Mono', Consolas, monospace;
+
+  --brand: #5865f2;
+  --brand-hover: #4752c4;
+  --brand-15: rgba(88, 101, 242, 0.15);
+  --brand-30: rgba(88, 101, 242, 0.30);
+
+  --status-online: #23a55a;
+  --status-idle: #f0b232;
+  --status-dnd: #f23f43;
+  --status-offline: #80848e;
+  --status-ghost: #a855f7;
+
+  --danger: #da373c;
+  --danger-text: #fa777c;
+  --danger-bg: rgba(218, 55, 60, 0.09);
+  --danger-bg-hover: rgba(218, 55, 60, 0.15);
+
+  --sidebar-width: 240px;
+  --guilds-width: 72px;
+  --topbar-height: 32px;
+
+  --msg-font-size: 15.5px;
+  --msg-line-height: 1.375rem;
+  --msg-group-mt: 17px;
+  --ch-row-h: 34px;
+
+  /* Clean Smooth Slide Curves (zero jerky overshoot!) */
+  --ease-slide: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-slide-out: cubic-bezier(0.4, 0, 1, 1);
+  --ease-spring: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-std: cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+/* ---------- 1. Dark (Discord 2026 Visual Refresh: #121214 Left Frame / #1a1a1e Chat & Members) ---------- */
+[data-theme="dark"] {
+  --bg-base-lowest: #121214;   /* Topbar, Guild Rail */
+  --bg-sidebar: #121214;       /* Left Channel Sidebar */
+  --bg-members: #1a1a1e;       /* Right Members Sidebar (Default Discord Grey!) */
+  --bg-base-lower: #1a1a1e;    /* Main Chat Canvas */
+  --bg-base-low: #202024;      /* Floating User Dock */
+  --bg-chat-input: #222327;    /* Message Input Box */
+  --bg-surface-high: #242429;  /* Popouts, Cards */
+  --bg-surface-higher: #18181c;/* Context Menus */
+  --bg-surface-highest: #2c2d32;
+  --bg-msg-hover: rgba(255, 255, 255, 0.03);
+  --bg-code: #141418;
+
+  --border-subtle: rgba(255, 255, 255, 0.065);
+  --border-faint: rgba(255, 255, 255, 0.04);
+  --border-strong: rgba(255, 255, 255, 0.12);
+
+  --header-primary: #efeff1;
+  --text-default: #dbdee1;
+  --text-normal: #dbdee1;
+  --text-muted: #949ba4;
+  --text-faint: #6d747e;
+  --text-link: #00a8fc;
+
+  --interactive-normal: #b5bac1;
+  --interactive-hover: #efeff1;
+  --interactive-active: #ffffff;
+  --interactive-muted: #4e5058;
+
+  --bg-mod-hover: rgba(255, 255, 255, 0.06);
+  --bg-mod-selected: rgba(255, 255, 255, 0.11);
+  --bg-mod-active: rgba(255, 255, 255, 0.15);
+
+  --scrollbar-thumb: #0d0d10;
+  --scrollbar-track: transparent;
+}
+
+/* ---------- 2. Ash (Classic Discord: Rail & Sidebar unified / #313338 Chat) ---------- */
+[data-theme="ash"] {
+  --bg-base-lowest: #1e1f22;
+  --bg-sidebar: #1e1f22;
+  --bg-members: #2b2d31;
+  --bg-base-lower: #313338;
+  --bg-base-low: #232428;
+  --bg-chat-input: #383a40;
+  --bg-surface-high: #232428;
+  --bg-surface-higher: #111214;
+  --bg-surface-highest: #2b2d31;
+  --bg-msg-hover: rgba(2, 2, 2, 0.06);
+  --bg-code: #2b2d31;
+
+  --border-subtle: rgba(255, 255, 255, 0.055);
+  --border-faint: rgba(4, 4, 5, 0.25);
+  --border-strong: #3f4147;
+
+  --header-primary: #f2f3f5;
+  --text-default: #dbdee1;
+  --text-normal: #dbdee1;
+  --text-muted: #949ba4;
+  --text-faint: #6d747e;
+  --text-link: #00a8fc;
+
+  --interactive-normal: #b5bac1;
+  --interactive-hover: #dbdee1;
+  --interactive-active: #ffffff;
+  --interactive-muted: #4e5058;
+
+  --bg-mod-hover: rgba(78, 80, 88, 0.30);
+  --bg-mod-selected: rgba(78, 80, 88, 0.60);
+  --bg-mod-active: rgba(78, 80, 88, 0.48);
+
+  --scrollbar-thumb: #1a1b1e;
+  --scrollbar-track: #2b2d31;
+}
+
+/* ---------- 3. Onyx (True OLED Black) ---------- */
+[data-theme="onyx"] {
+  --bg-base-lowest: #000000;
+  --bg-sidebar: #000000;
+  --bg-members: #000000;
+  --bg-base-lower: #0a0a0d;
+  --bg-base-low: #101014;
+  --bg-chat-input: #141419;
+  --bg-surface-high: #111115;
+  --bg-surface-higher: #09090c;
+  --bg-surface-highest: #18181f;
+  --bg-msg-hover: rgba(255, 255, 255, 0.032);
+  --bg-code: #060608;
+
+  --border-subtle: rgba(255, 255, 255, 0.08);
+  --border-faint: rgba(255, 255, 255, 0.05);
+  --border-strong: rgba(255, 255, 255, 0.14);
+
+  --header-primary: #f2f3f5;
+  --text-default: #dcdee2;
+  --text-normal: #dcdee2;
+  --text-muted: #82858e;
+  --text-faint: #555760;
+  --text-link: #38bdf8;
+
+  --interactive-normal: #9fa3ac;
+  --interactive-hover: #f2f3f5;
+  --interactive-active: #ffffff;
+  --interactive-muted: #464850;
+
+  --bg-mod-hover: rgba(255, 255, 255, 0.06);
+  --bg-mod-selected: rgba(255, 255, 255, 0.12);
+  --bg-mod-active: rgba(255, 255, 255, 0.16);
+
+  --scrollbar-thumb: #1c1d22;
+  --scrollbar-track: transparent;
+}
+
+/* ---------- 4. Light ---------- */
+[data-theme="light"] {
+  --bg-base-lowest: #f3f3f4;
+  --bg-sidebar: #f3f3f4;
+  --bg-members: #fbfbfb;
+  --bg-base-lower: #fbfbfb;
+  --bg-base-low: #ebedef;
+  --bg-chat-input: #ebedef;
+  --bg-surface-high: #ffffff;
+  --bg-surface-higher: #f8f9fa;
+  --bg-surface-highest: #e9ebee;
+  --bg-msg-hover: rgba(6, 6, 7, 0.03);
+  --bg-code: #f2f3f5;
+
+  --border-subtle: rgba(6, 6, 7, 0.08);
+  --border-faint: rgba(6, 6, 7, 0.06);
+  --border-strong: rgba(6, 6, 7, 0.15);
+
+  --header-primary: #060607;
+  --text-default: #313338;
+  --text-normal: #313338;
+  --text-muted: #5c5e66;
+  --text-faint: #80848e;
+  --text-link: #006ce7;
+
+  --interactive-normal: #4e5058;
+  --interactive-hover: #313338;
+  --interactive-active: #060607;
+  --interactive-muted: #b5bac1;
+
+  --bg-mod-hover: rgba(6, 6, 7, 0.05);
+  --bg-mod-selected: rgba(6, 6, 7, 0.09);
+  --bg-mod-active: rgba(6, 6, 7, 0.12);
+
+  --scrollbar-thumb: #c4c9ce;
+  --scrollbar-track: transparent;
+  --danger-bg: rgba(218, 55, 60, 0.07);
+  --danger-text: #c6282d;
+}
+
+/* ---------- UI Density ---------- */
+[data-density="compact"] {
+  --msg-font-size: 14.5px;
+  --msg-line-height: 1.28rem;
+  --msg-group-mt: 7px;
+  --ch-row-h: 30px;
+}
+[data-density="spacious"] {
+  --msg-font-size: 16px;
+  --msg-line-height: 1.48rem;
+  --msg-group-mt: 22px;
+  --ch-row-h: 38px;
+}
+
+*, *::before, *::after {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+html, body {
+  height: 100%;
+  width: 100%;
+  overflow: hidden;
+  background: var(--bg-base-lowest);
+  color: var(--text-normal);
+  font-family: var(--font-primary);
+  font-size: 16px;
+  -webkit-font-smoothing: antialiased;
+  user-select: none;
+}
+
+button, input, textarea { font-family: inherit; color: inherit; }
+button { background: none; border: none; cursor: pointer; }
+.hidden { display: none !important; }
+
+.scroller {
+  scrollbar-width: thin;
+  scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
+}
+.scroller::-webkit-scrollbar { width: 8px; height: 8px; }
+.scroller::-webkit-scrollbar-track { background: var(--scrollbar-track); }
+.scroller::-webkit-scrollbar-thumb {
+  background-color: var(--scrollbar-thumb);
+  border: 2px solid transparent;
+  background-clip: padding-box;
+  border-radius: 99px;
+}

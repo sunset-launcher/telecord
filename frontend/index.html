@@ -1,0 +1,121 @@
+<!DOCTYPE html>
+<html lang="ru" data-theme="dark" data-density="default">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Telecord</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="./styles/tokens.css" />
+  <link rel="stylesheet" href="./styles/layout.css" />
+  <link rel="stylesheet" href="./styles/modals.css" />
+  <link rel="stylesheet" href="./styles/animations.css" />
+  <style id="user-custom-css"></style>
+</head>
+<body>
+  <!-- Base App Layer (scales smoothly when Discord Settings opens!) -->
+  <div id="app-layer" class="dc-layer">
+    <!-- 2025/2026 Discord Visual Refresh Top Titlebar (32px) -->
+    <header class="dc-topbar" id="dc-topbar"></header>
+
+    <div class="dc-workspace">
+      <!-- Left Combined Column: Guilds Rail + Resizable Channel Sidebar + Floating User Dock -->
+      <div class="dc-left-shell" id="dc-left-shell">
+        <div class="dc-left-columns">
+          <!-- 1. Server / Folder Rail (72px) -->
+          <nav class="dc-guilds" id="dc-guilds" aria-label="Папки Telegram"></nav>
+
+          <!-- 2. Resizable Channel / DM Sidebar -->
+          <aside class="dc-sidebar" id="dc-sidebar">
+            <header class="dc-sidebar-header" id="dc-sidebar-header"></header>
+            <div class="dc-channels scroller" id="dc-channels"></div>
+          </aside>
+        </div>
+
+        <!-- 2025/2026 Floating User Panel Dock overlapping rail + sidebar -->
+        <div class="dc-floating-dock" id="dc-dock"></div>
+
+        <!-- Draggable Sidebar Resizer (Discord 2025/2026 feature) -->
+        <div class="dc-resizer" id="dc-resizer" title="Потяните, чтобы изменить ширину"></div>
+      </div>
+
+      <!-- 3. Main Chat Frame -->
+      <main class="dc-chat" id="dc-chat">
+        <!-- 48px Channel Header -->
+        <header class="dc-header" id="dc-header"></header>
+
+        <!-- Chat Split: Messages + Right Members / Search -->
+        <div class="dc-chat-content">
+          <div class="dc-messages-wrap">
+            <div class="dc-messages-scroller scroller" id="dc-messages-scroller">
+              <div class="dc-messages-inner" id="dc-messages-inner"></div>
+            </div>
+
+            <button class="dc-jump-bar hidden" id="dc-jump-bar">
+              <span>Вы просматриваете старые сообщения</span>
+              <strong>Перейти к последним ↓</strong>
+            </button>
+
+            <form class="dc-form" id="dc-form" autocomplete="off">
+              <div class="dc-reply-bar hidden" id="dc-reply-bar"></div>
+              <div class="dc-input-shell">
+                <button type="button" class="dc-attach-btn" id="btn-attach" title="Прикрепить файл"></button>
+                <textarea
+                  id="dc-input"
+                  class="dc-textarea"
+                  rows="1"
+                  placeholder="Написать в #gentoo-musl-club"
+                ></textarea>
+                <div class="dc-input-right">
+                  <button type="button" class="dc-input-icon" id="btn-silent" title="Отправить без звука"></button>
+                  <button type="button" class="dc-input-icon" id="btn-emoji" title="Эмодзи"></button>
+                </div>
+              </div>
+              <div class="dc-typing" id="dc-typing"></div>
+              <div class="dc-emoji-picker hidden" id="dc-emoji-picker"></div>
+            </form>
+          </div>
+
+          <!-- 4. Right Members / DM Profile / Search Results -->
+          <aside class="dc-members scroller" id="dc-members"></aside>
+        </div>
+      </main>
+    </div>
+  </div>
+
+  <!-- Floating Popouts & Menus -->
+  <div class="dc-popout hidden" id="dc-user-popout"></div>
+  <div class="dc-popover hidden" id="dc-header-popover"></div>
+  <div class="dc-ctx-menu hidden" id="dc-ctx-menu" role="menu"></div>
+
+  <!-- Quick Switcher (Ctrl + K) -->
+  <div class="dc-backdrop hidden" id="dc-qs-backdrop">
+    <div class="dc-qs" role="dialog" aria-modal="true">
+      <input type="text" id="dc-qs-input" class="dc-qs-input" placeholder="Куда вы хотите отправиться?" autocomplete="off" />
+      <div class="dc-qs-results scroller" id="dc-qs-results"></div>
+      <div class="dc-qs-footer">
+        <strong>Совет:</strong> используйте <code>@</code> для лички, <code>#</code> для групп, <code>!del</code> для поиска удалёнок
+      </div>
+    </div>
+  </div>
+
+  <!-- Fullscreen Discord Settings Layer (with iconic zoom transition!) -->
+  <div class="dc-settings" id="dc-settings" role="dialog" aria-modal="true" aria-hidden="true"></div>
+
+  <!-- Lightbox -->
+  <div class="dc-backdrop hidden" id="dc-lightbox-backdrop">
+    <div class="dc-lightbox" id="dc-lightbox"></div>
+  </div>
+
+  <!-- Discord-style Telegram Auth Modal -->
+  <div class="dc-backdrop hidden" id="dc-auth-backdrop">
+    <div class="dc-auth-card" id="dc-auth-card" role="dialog" aria-modal="true"></div>
+  </div>
+
+  <!-- Toasts -->
+  <div class="dc-toasts" id="dc-toasts"></div>
+
+  <script type="module" src="./js/app.js"></script>
+</body>
+</html>
