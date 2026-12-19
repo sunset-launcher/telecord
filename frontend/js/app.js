@@ -4,7 +4,8 @@ import { isTauriRuntime, invoke, listenTelecordEvents, mapRustChat, mapRustMessa
 import { LANGUAGES, createTranslator } from './i18n.js';
 
 const t = createTranslator(() => state.settings.lang || 'en');
-let authState = { step: 'disconnected', phone: '', hint: '', error: '', busy: false };
+let authState = { step: 'disconnected', method: 'qr', phone: '', hint: '', qrSvg: '', error: '', busy: false };
+let qrPollTimer = null;
 
 const EMOJIS = ['😂', '🔥', '❤️', '👀', '🦀', '⚡', '💀', '👍', '👎', '🤔', '🎉', '🚀', '😎', '🙏', '✅', '❌', '🤡', '💯', '👾', '👻', '✨'];
 const HOVER_FACES = ['😀', '😎', '🥳', '🤩', '😂', '😈', '👻', '🔥', '🦀', '👾', '🫠', '🫡', '😏', '🤯'];
@@ -1749,6 +1750,19 @@ function bindEvents() {
       closeAuthModal();
       return;
     }
+    const authTab = e.target.closest('[data-auth-method]');
+    if (authTab) {
+      authState.method = authTab.dataset.authMethod;
+      authState.error = '';
+      renderAuthModal();
+      if (authState.method === 'qr') startQrPolling();
+      else stopQrPolling();
+      return;
+    }
+    if (e.target.closest('#btn-qr-refresh')) {
+      pollQrOnce();
+      return;
+    }
     if (e.target.closest('#btn-auth-submit')) {
       handleAuthSubmit();
       return;
@@ -1832,6 +1846,11 @@ function bindEvents() {
       }
       return;
     }
+    if (e.target.closest('#dc-auth-card') && e.key === 'Enter') {
+      e.preventDefault();
+      handleAuthSubmit();
+      return;
+    }
     if (e.target.id === 'dc-input' && e.key === 'Enter' && !e.shiftKey) {
       e.preventDefault();
       sendCurrentMessage();
@@ -1859,15 +1878,60 @@ function bindEvents() {
   });
 }
 
-// ---------- Discord-style Telegram Auth Modal & Tauri Live Boot ----------
+// ---------- Discord-style Telegram Auth Modal (QR + Phone/Email Code + 2FA) ----------
+function stopQrPolling() {
+  if (qrPollTimer) {
+    clearInterval(qrPollTimer);
+    qrPollTimer = null;
+  }
+}
+
+async function pollQrOnce() {
+  if (!isTauriRuntime()) return;
+  try {
+    const res = await invoke('tg_export_qr');
+    if (res.state === 'token') {
+      authState.qrSvg = res.svg;
+      authState.error = '';
+      if (authState.step === 'needPhone' && authState.method === 'qr') {
+        renderAuthModal();
+      }
+    } else if (res.state === 'authorized') {
+      stopQrPolling();
+      await applyAuthStatus(res);
+    } else if (res.state === 'needPassword') {
+      stopQrPolling();
+      authState.step = 'needPassword';
+      authState.hint = res.hint || '';
+      renderAuthModal();
+    }
+  } catch (err) {
+    authState.error = String(err);
+    renderAuthModal();
+  }
+}
+
+function startQrPolling() {
+  stopQrPolling();
+  if (!isTauriRuntime()) return;
+  pollQrOnce();
+  qrPollTimer = setInterval(pollQrOnce, 2300);
+}
+
 function openAuthModal(step = authState.step) {
   authState.step = step;
   authState.error = '';
   document.getElementById('dc-auth-backdrop').classList.remove('hidden');
   renderAuthModal();
+  if (step === 'needPhone' && authState.method === 'qr') {
+    startQrPolling();
+  } else {
+    stopQrPolling();
+  }
 }
 
 function closeAuthModal() {
+  stopQrPolling();
   document.getElementById('dc-auth-backdrop').classList.add('hidden');
 }
 
@@ -1884,23 +1948,46 @@ function renderAuthModal() {
       <input class="dc-popout-msg-input" style="margin:0" id="auth-api-id" value="${esc(s.apiId)}" placeholder="12345678" />
       <label class="dc-auth-label" for="auth-api-hash">API Hash</label>
       <input class="dc-popout-msg-input" style="margin:0" id="auth-api-hash" type="password" value="${esc(s.apiHash)}" placeholder="32-char hex hash" />
-      <button class="dc-auth-btn-full" id="btn-auth-submit" ${authState.busy ? 'disabled' : ''}>${esc(authState.busy ? t('authConnecting') : t('authContinue'))}</button>
+      <button type="button" class="dc-auth-btn-full" id="btn-auth-submit" ${authState.busy ? 'disabled' : ''}>${esc(authState.busy ? t('authConnecting') : t('authContinue'))}</button>
     `;
   } else if (authState.step === 'needPhone') {
-    body = `
-      <div class="dc-auth-title">${esc(t('authPhoneTitle'))}</div>
-      <div class="dc-auth-sub">${esc(t('authPhoneSub'))}</div>
-      <label class="dc-auth-label" for="auth-phone">${esc(t('authPhoneLabel'))}</label>
-      <input class="dc-popout-msg-input" style="margin:0" id="auth-phone" value="${esc(authState.phone)}" placeholder="+1 555 123 4567" />
-      <button class="dc-auth-btn-full" id="btn-auth-submit" ${authState.busy ? 'disabled' : ''}>${esc(authState.busy ? t('authSending') : t('authSendCode'))}</button>
+    const tabs = `
+      <div class="dc-auth-tabs">
+        <button type="button" class="dc-auth-tab ${authState.method === 'qr' ? 'active' : ''}" data-auth-method="qr">${esc(t('authTabQr'))}</button>
+        <button type="button" class="dc-auth-tab ${authState.method === 'phone' ? 'active' : ''}" data-auth-method="phone">${esc(t('authTabPhone'))}</button>
+      </div>
     `;
+    if (authState.method === 'qr') {
+      body = `
+        ${tabs}
+        <div class="dc-auth-title">${esc(t('authQrTitle'))}</div>
+        <div class="dc-qr-box">
+          ${authState.qrSvg || `<span style="color:#121214;font-size:13px;font-weight:600;text-align:center">${esc(isTauriRuntime() ? t('authQrLoading') : 'QR Preview (Tauri)')}</span>`}
+        </div>
+        <ol class="dc-qr-steps">
+          <li>${esc(t('authQrStep1'))}</li>
+          <li>${esc(t('authQrStep2'))}</li>
+          <li>${esc(t('authQrStep3'))}</li>
+        </ol>
+        ${isTauriRuntime() ? `<button type="button" id="btn-qr-refresh" style="width:100%;font-size:12.5px;color:var(--text-link)">${esc(t('authQrRefresh'))}</button>` : ''}
+      `;
+    } else {
+      body = `
+        ${tabs}
+        <div class="dc-auth-title">${esc(t('authPhoneTitle'))}</div>
+        <div class="dc-auth-sub">${esc(t('authPhoneSub'))}</div>
+        <label class="dc-auth-label" for="auth-phone">${esc(t('authPhoneLabel'))}</label>
+        <input class="dc-popout-msg-input" style="margin:0" id="auth-phone" value="${esc(authState.phone)}" placeholder="+380 / +7 ..." />
+        <button type="button" class="dc-auth-btn-full" id="btn-auth-submit" ${authState.busy ? 'disabled' : ''}>${esc(authState.busy ? t('authSending') : t('authSendCode'))}</button>
+      `;
+    }
   } else if (authState.step === 'needCode') {
     body = `
       <div class="dc-auth-title">${esc(t('authCodeTitle'))}</div>
       <div class="dc-auth-sub">${esc(t('authCodeSub', { phone: authState.phone }))}</div>
       <label class="dc-auth-label" for="auth-code">${esc(t('authCodeLabel'))}</label>
       <input class="dc-popout-msg-input" style="margin:0" id="auth-code" placeholder="12345" />
-      <button class="dc-auth-btn-full" id="btn-auth-submit" ${authState.busy ? 'disabled' : ''}>${esc(authState.busy ? t('authChecking') : t('authSignIn'))}</button>
+      <button type="button" class="dc-auth-btn-full" id="btn-auth-submit" ${authState.busy ? 'disabled' : ''}>${esc(authState.busy ? t('authChecking') : t('authSignIn'))}</button>
     `;
   } else if (authState.step === 'needPassword') {
     body = `
@@ -1908,7 +1995,7 @@ function renderAuthModal() {
       <div class="dc-auth-sub">${esc(authState.hint ? t('auth2faHint', { hint: authState.hint }) : t('auth2faSub'))}</div>
       <label class="dc-auth-label" for="auth-pw">${esc(t('authPasswordLabel'))}</label>
       <input class="dc-popout-msg-input" style="margin:0" id="auth-pw" type="password" placeholder="••••••••" />
-      <button class="dc-auth-btn-full" id="btn-auth-submit" ${authState.busy ? 'disabled' : ''}>${esc(authState.busy ? t('authChecking') : t('authConfirm'))}</button>
+      <button type="button" class="dc-auth-btn-full" id="btn-auth-submit" ${authState.busy ? 'disabled' : ''}>${esc(authState.busy ? t('authChecking') : t('authConfirm'))}</button>
     `;
   }
 
@@ -1926,6 +2013,21 @@ async function handleAuthSubmit() {
     return;
   }
 
+  // IMPORTANT: Read all input values BEFORE calling renderAuthModal()!
+  const apiIdVal = document.getElementById('auth-api-id')?.value.trim() || '';
+  const apiHashVal = document.getElementById('auth-api-hash')?.value.trim() || '';
+  const phoneVal = document.getElementById('auth-phone')?.value.trim() || '';
+  const codeVal = document.getElementById('auth-code')?.value.trim() || '';
+  const pwVal = document.getElementById('auth-pw')?.value || '';
+
+  if (authState.step === 'disconnected') {
+    state.settings.apiId = apiIdVal;
+    state.settings.apiHash = apiHashVal;
+    saveSettings();
+  } else if (authState.step === 'needPhone') {
+    authState.phone = phoneVal;
+  }
+
   authState.busy = true;
   authState.error = '';
   renderAuthModal();
@@ -1933,25 +2035,17 @@ async function handleAuthSubmit() {
   try {
     let res;
     if (authState.step === 'disconnected') {
-      const apiId = Number(document.getElementById('auth-api-id')?.value.trim());
-      const apiHash = document.getElementById('auth-api-hash')?.value.trim() || '';
-      if (!apiId || !apiHash) throw new Error('Заполни API ID и API Hash');
-      state.settings.apiId = String(apiId);
-      state.settings.apiHash = apiHash;
-      saveSettings();
-      res = await invoke('tg_connect', { apiId, apiHash });
+      const apiId = Number(apiIdVal);
+      if (!apiId || !apiHashVal) throw new Error('Enter valid API ID & API Hash');
+      res = await invoke('tg_connect', { apiId, apiHash: apiHashVal });
     } else if (authState.step === 'needPhone') {
-      const phone = document.getElementById('auth-phone')?.value.trim() || '';
-      if (!phone) throw new Error('Введи номер телефона');
-      authState.phone = phone;
-      res = await invoke('tg_request_code', { phone });
+      if (!phoneVal) throw new Error('Enter phone number');
+      res = await invoke('tg_request_code', { phone: phoneVal });
     } else if (authState.step === 'needCode') {
-      const code = document.getElementById('auth-code')?.value.trim() || '';
-      if (!code) throw new Error('Введи код из Telegram');
-      res = await invoke('tg_sign_in', { code });
+      if (!codeVal) throw new Error('Enter confirmation code');
+      res = await invoke('tg_sign_in', { code: codeVal });
     } else if (authState.step === 'needPassword') {
-      const password = document.getElementById('auth-pw')?.value || '';
-      res = await invoke('tg_check_password', { password });
+      res = await invoke('tg_check_password', { password: pwVal });
     }
     await applyAuthStatus(res);
   } catch (err) {

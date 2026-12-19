@@ -1,20 +1,34 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
+use base64::Engine as _;
 use grammers_client::message::{InputMessage, Message as TgMessage};
 use grammers_client::peer::Peer;
 use grammers_client::sender::UpdatesConfiguration;
 use grammers_client::session::storages::SqliteSession;
 use grammers_client::session::types::PeerRef;
+use grammers_client::tl;
 use grammers_client::update::Update;
 use grammers_client::{Client, SenderPool, SignInError};
+use qrcode::{QrCode, render::svg};
 use tokio::sync::{Mutex, broadcast, mpsc};
 use tracing::{error, info, warn};
 
 use crate::db::{CacheDb, DbError, format_timestamp};
 use crate::models::{
-    AppConfig, AuthStatus, ChatSummary, MessageDto, TelecordEvent, color_for_id, make_initials,
+    AppConfig, AuthStatus, ChatSummary, MessageDto, QrLoginResult, TelecordEvent, color_for_id,
+    make_initials,
 };
+
+fn embedded_api_credentials() -> Option<(i32, String)> {
+    let id_str = option_env!("TG_API_ID")?.trim();
+    let hash = option_env!("TG_API_HASH")?.trim();
+    if id_str.is_empty() || hash.is_empty() {
+        return None;
+    }
+    let id = id_str.parse::<i32>().ok()?;
+    Some((id, hash.to_string()))
+}
 
 #[derive(Debug, thiserror::Error)]
 pub enum EngineError {
@@ -34,6 +48,7 @@ pub enum EngineError {
 
 struct ActiveSession {
     client: Client,
+    api_id: i32,
     api_hash: String,
     login_token: Option<grammers_client::client::LoginToken>,
     password_token: Option<grammers_client::client::PasswordToken>,
@@ -128,6 +143,7 @@ impl TelecordEngine {
             let mut guard = self.session.lock().await;
             *guard = Some(ActiveSession {
                 client,
+                api_id,
                 api_hash,
                 login_token: None,
                 password_token: None,
@@ -180,7 +196,102 @@ impl TelecordEngine {
         if let (Some(api_id), Some(api_hash)) = (cfg.api_id, cfg.api_hash) {
             return self.connect(api_id, api_hash).await;
         }
+        if let Some((api_id, api_hash)) = embedded_api_credentials() {
+            return self.connect(api_id, api_hash).await;
+        }
         Ok(AuthStatus::Disconnected)
+    }
+
+    /// Exports or polls a Telegram QR login token (`tg://login?token=...`) and renders a crisp SVG QR.
+    pub async fn export_qr_login(self: &Arc<Self>) -> Result<QrLoginResult, EngineError> {
+        let (client, api_id, api_hash) = {
+            let guard = self.session.lock().await;
+            let sess = guard.as_ref().ok_or(EngineError::NotConnected)?;
+            (sess.client.clone(), sess.api_id, sess.api_hash.clone())
+        };
+
+        let req = tl::functions::auth::ExportLoginToken {
+            api_id,
+            api_hash,
+            except_ids: vec![],
+        };
+
+        let mut token_res = match client.invoke(&req).await {
+            Ok(res) => res,
+            Err(e) => {
+                let msg = e.to_string();
+                if msg.contains("SESSION_PASSWORD_NEEDED") {
+                    return Ok(QrLoginResult::NeedPassword {
+                        hint: String::new(),
+                    });
+                }
+                return Err(EngineError::Telegram(msg));
+            }
+        };
+
+        if let tl::enums::auth::LoginToken::MigrateTo(mig) = token_res {
+            let import_req = tl::functions::auth::ImportLoginToken { token: mig.token };
+            token_res = match client.invoke_in_dc(mig.dc_id, &import_req).await {
+                Ok(res) => res,
+                Err(e) => {
+                    let msg = e.to_string();
+                    if msg.contains("SESSION_PASSWORD_NEEDED") {
+                        return Ok(QrLoginResult::NeedPassword {
+                            hint: String::new(),
+                        });
+                    }
+                    return Err(EngineError::Telegram(msg));
+                }
+            };
+        }
+
+        match token_res {
+            tl::enums::auth::LoginToken::Token(t) => {
+                let b64 = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(&t.token);
+                let url = format!("tg://login?token={b64}");
+                let code = QrCode::new(url.as_bytes())
+                    .map_err(|e| EngineError::Telegram(e.to_string()))?;
+                let qr_svg = code
+                    .render::<svg::Color>()
+                    .min_dimensions(210, 210)
+                    .dark_color(svg::Color("#121214"))
+                    .light_color(svg::Color("#ffffff"))
+                    .quiet_zone(true)
+                    .build();
+                Ok(QrLoginResult::Token {
+                    url,
+                    svg: qr_svg,
+                    expires: t.expires,
+                })
+            }
+            tl::enums::auth::LoginToken::Success(_) => {
+                let me = client
+                    .get_me()
+                    .await
+                    .map_err(|e| EngineError::Telegram(e.to_string()))?;
+                let uid = me.raw.id();
+                let name = me.full_name();
+                let handle = me
+                    .username()
+                    .map(|u| format!("@{u}"))
+                    .unwrap_or_else(|| format!("id:{uid}"));
+                self.start_updates_loop().await;
+                let status = AuthStatus::Authorized {
+                    user_id: uid,
+                    name: name.clone(),
+                    handle: handle.clone(),
+                };
+                let _ = self.events_tx.send(TelecordEvent::AuthChanged { status });
+                Ok(QrLoginResult::Authorized {
+                    user_id: uid,
+                    name,
+                    handle,
+                })
+            }
+            tl::enums::auth::LoginToken::MigrateTo(_) => {
+                Err(EngineError::Telegram("Unexpected double DC migration".into()))
+            }
+        }
     }
 
     pub async fn request_login_code(&self, phone: String) -> Result<AuthStatus, EngineError> {

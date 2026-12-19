@@ -592,6 +592,56 @@
 .dc-auth-btn-full:hover { background: var(--brand-hover); }
 .dc-auth-btn-full:disabled { opacity: 0.6; cursor: wait; }
 
+/* Discord-style Login Tabs (QR Code | Phone / Email Code) */
+.dc-auth-tabs {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+  padding: 4px;
+  border-radius: 8px;
+  background: var(--bg-base-lowest);
+  margin-bottom: 18px;
+}
+.dc-auth-tab {
+  height: 32px;
+  border-radius: 6px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-muted);
+  transition: background 120ms ease, color 120ms ease;
+}
+.dc-auth-tab:hover { color: var(--header-primary); }
+.dc-auth-tab.active {
+  background: var(--brand);
+  color: #fff;
+}
+
+.dc-qr-box {
+  width: 224px;
+  height: 224px;
+  margin: 0 auto 14px;
+  padding: 10px;
+  border-radius: 12px;
+  background: #ffffff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+}
+.dc-qr-box svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+.dc-qr-steps {
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--text-muted);
+  padding-left: 18px;
+  margin-bottom: 10px;
+}
+.dc-qr-steps li { margin-bottom: 3px; }
+
 .dc-toasts {
   position: fixed;
   bottom: 20px;

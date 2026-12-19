@@ -43,6 +43,24 @@ pub enum AuthStatus {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(tag = "state", rename_all = "camelCase")]
+pub enum QrLoginResult {
+    Token {
+        url: String,
+        svg: String,
+        expires: i32,
+    },
+    NeedPassword {
+        hint: String,
+    },
+    Authorized {
+        user_id: i64,
+        name: String,
+        handle: String,
+    },
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ChatSummary {
     pub id: i64,

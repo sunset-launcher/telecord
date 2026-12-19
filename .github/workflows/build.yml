@@ -58,6 +58,9 @@ jobs:
         run: cargo check -p telecord-core
 
       - name: Build Telecord Tauri bundle
+        env:
+          TG_API_ID: ${{ secrets.TG_API_ID }}
+          TG_API_HASH: ${{ secrets.TG_API_HASH }}
         run: cargo tauri build
 
       - name: Upload Linux bundles

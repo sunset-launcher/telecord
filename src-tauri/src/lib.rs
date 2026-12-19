@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use tauri::{Emitter, Manager, State};
 use telecord_core::TelecordEngine;
-use telecord_core::models::{AppConfig, AuthStatus, ChatSummary, MessageDto};
+use telecord_core::models::{AppConfig, AuthStatus, ChatSummary, MessageDto, QrLoginResult};
 
 struct AppState {
     engine: Arc<TelecordEngine>,
@@ -41,6 +41,11 @@ async fn tg_request_code(
 #[tauri::command]
 async fn tg_sign_in(state: State<'_, AppState>, code: String) -> Result<AuthStatus, String> {
     state.engine.sign_in(code).await.map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn tg_export_qr(state: State<'_, AppState>) -> Result<QrLoginResult, String> {
+    state.engine.export_qr_login().await.map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -188,6 +193,7 @@ pub fn run() {
             tg_connect,
             tg_request_code,
             tg_sign_in,
+            tg_export_qr,
             tg_check_password,
             get_config,
             save_config,
