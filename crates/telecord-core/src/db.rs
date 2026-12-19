@@ -72,7 +72,7 @@ impl CacheDb {
     }
 
     pub fn session_path(&self) -> PathBuf {
-        self.data_dir.join("telegram.session")
+        self.data_dir.join("session.json")
     }
 
     pub fn load_config(&self) -> Result<AppConfig, DbError> {

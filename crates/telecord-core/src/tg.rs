@@ -5,7 +5,6 @@ use base64::Engine as _;
 use grammers_client::message::{InputMessage, Message as TgMessage};
 use grammers_client::peer::Peer;
 use grammers_client::sender::UpdatesConfiguration;
-use grammers_client::session::storages::SqliteSession;
 use grammers_client::session::types::PeerRef;
 use grammers_client::tl;
 use grammers_client::update::Update;
@@ -19,6 +18,7 @@ use crate::models::{
     AppConfig, AuthStatus, ChatSummary, MessageDto, QrLoginResult, TelecordEvent, color_for_id,
     make_initials,
 };
+use crate::session_store::FileSession;
 
 fn embedded_api_credentials() -> Option<(i32, String)> {
     let id_str = option_env!("TG_API_ID")?.trim();
@@ -101,8 +101,7 @@ impl TelecordEngine {
 
         let session_path = self.db.session_path();
         let storage = Arc::new(
-            SqliteSession::open(&session_path)
-                .await
+            FileSession::open(&session_path)
                 .map_err(|e| EngineError::Telegram(e.to_string()))?,
         );
 

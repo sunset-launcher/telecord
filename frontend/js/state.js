@@ -39,16 +39,20 @@ function loadSettings() {
   }
 }
 
+const IS_TAURI = Boolean(window.__TAURI__?.core?.invoke);
+
 export const state = {
-  user: CURRENT_USER,
+  user: IS_TAURI
+    ? { id: 'me', name: 'Telecord', handle: '@connecting', initials: 'TC', color: '#5865f2', banner: '#3b42a8', status: 'online', activity: '', bio: '' }
+    : CURRENT_USER,
   servers: SERVERS,
-  users: USERS,
-  chats: structuredClone(INITIAL_CHATS),
-  messagesByChat: structuredClone(INITIAL_MESSAGES),
+  users: IS_TAURI ? {} : USERS,
+  chats: IS_TAURI ? [] : structuredClone(INITIAL_CHATS),
+  messagesByChat: IS_TAURI ? {} : structuredClone(INITIAL_MESSAGES),
   settings: loadSettings(),
 
-  activeServerId: 'srv-dev',
-  activeChatId: 'ch-gentoo',
+  activeServerId: IS_TAURI ? 'srv-all' : 'srv-dev',
+  activeChatId: IS_TAURI ? null : 'ch-gentoo',
   folderOpen: false,
   searchQuery: '',
   searchFilter: 'all',

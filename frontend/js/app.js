@@ -120,7 +120,14 @@ function getUser(id) {
 }
 
 function getActiveChat() {
-  return state.chats.find(c => c.id === state.activeChatId) || state.chats[0];
+  return state.chats.find(c => c.id === state.activeChatId) || state.chats[0] || {
+    id: '__empty__',
+    type: 'group',
+    name: 'Telecord',
+    topic: '',
+    unread: 0,
+    muted: false,
+  };
 }
 
 function getActiveServer() {
