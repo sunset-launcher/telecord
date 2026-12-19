@@ -19,10 +19,12 @@ jobs:
             name: windows-x86_64
 
     runs-on: ${{ matrix.platform }}
+    env:
+      GIT_DEFAULT_HASH: sha256
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
 
       - name: Install Rust stable
         uses: dtolnay/rust-toolchain@stable
