@@ -7,6 +7,7 @@ const STORAGE_KEY = 'telecord_v3_settings';
 const DEFAULT_SETTINGS = {
   lang: detectDefaultLang(),
   theme: 'dark', // 'dark' | 'ash' | 'onyx' | 'light'
+  font: 'inter', // 'inter' | 'manrope' | 'jakarta' | 'grotesk' | 'mono'
   density: 'default', // 'compact' | 'default' | 'spacious'
   sidebarWidth: 240,
   ghostMode: false,
@@ -88,11 +89,20 @@ export function saveSettings() {
   } catch { /* ignore */ }
 }
 
+const FONT_STACKS = {
+  inter: "'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif",
+  manrope: "'Manrope', 'Inter', sans-serif",
+  jakarta: "'Plus Jakarta Sans', 'Inter', sans-serif",
+  grotesk: "'Space Grotesk', 'Inter', sans-serif",
+  mono: "'JetBrains Mono', ui-monospace, monospace",
+};
+
 export function applyVisualSettings() {
   const root = document.documentElement;
   root.setAttribute('lang', state.settings.lang || 'en');
   root.setAttribute('data-theme', state.settings.theme);
   root.setAttribute('data-density', state.settings.density);
+  root.style.setProperty('--font-primary', FONT_STACKS[state.settings.font] || FONT_STACKS.inter);
   if (state.settings.sidebarWidth) {
     root.style.setProperty('--sidebar-width', `${state.settings.sidebarWidth}px`);
   }

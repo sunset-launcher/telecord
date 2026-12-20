@@ -30,74 +30,31 @@ export const Icons = {
   folder: `<svg viewBox="0 0 24 24" fill="currentColor"><path d="M3 5a2 2 0 0 1 2-2h4.6a2 2 0 0 1 1.4.59L12.4 5H19a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5Z"/></svg>`,
   terminal: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>`,
   plus: `<svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 4a1 1 0 0 1 1 1v6h6a1 1 0 1 1 0 2h-6v6a1 1 0 1 1-2 0v-6H5a1 1 0 1 1 0-2h6V5a1 1 0 0 1 1-1Z"/></svg>`,
+  photo: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="9" cy="9" r="1.5"/><path d="m21 15-5-5L5 21"/></svg>`,
+  file: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>`,
+  film: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="4" width="20" height="16" rx="2.5"/><polygon points="10 9 16 12 10 15 10 9" fill="currentColor" stroke="none"/></svg>`,
+  sticker: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15.5 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V8.5L15.5 3Z"/><path d="M15 3v6h6"/></svg>`,
 };
 
-let maskSeq = 0;
-
 /**
- * Renders an exact Discord SVG Avatar (real photo OR initials fallback) with crisp bottom-right status cutout mask!
+ * Renders a crisp HTML Avatar (real <img> Blob URL OR typographic initials) + Discord status dot.
+ * Pure HTML <img> avoids WebKitGTK SVG <image> blocking!
  */
 export function renderAvatarSVG({ initials, color, status = null, size = 32, avatarUrl = null }) {
-  const id = `dc-av-mask-${++maskSeq}`;
-  const hasStatus = Boolean(status);
-  const statusColor =
-    status === 'online' ? '#23a55a'
-    : status === 'idle' ? '#f0b232'
-    : status === 'dnd' ? '#f23f43'
-    : status === 'ghost' ? '#a855f7'
-    : '#80848e';
-
-  const r = size / 2;
-  const dotR = size >= 70 ? 11 : size >= 38 ? 6 : 5;
-  const cutR = dotR + (size >= 70 ? 5 : 2.5);
-  const cx = size - dotR - (size >= 70 ? 4 : 0.5);
-  const cy = size - dotR - (size >= 70 ? 4 : 0.5);
   const fontSize = Math.round(size * 0.37);
-
-  let statusShape = '';
-  if (hasStatus) {
-    if (status === 'idle') {
-      const mId = `${id}-idle`;
-      statusShape = `
-        <mask id="${mId}">
-          <circle cx="${cx}" cy="${cy}" r="${dotR}" fill="white" />
-          <circle cx="${cx - dotR * 0.42}" cy="${cy - dotR * 0.42}" r="${dotR * 0.72}" fill="black" />
-        </mask>
-        <circle cx="${cx}" cy="${cy}" r="${dotR}" fill="${statusColor}" mask="url(#${mId})" />
-      `;
-    } else if (status === 'dnd') {
-      statusShape = `
-        <circle cx="${cx}" cy="${cy}" r="${dotR}" fill="${statusColor}" />
-        <rect x="${cx - dotR * 0.55}" y="${cy - dotR * 0.18}" width="${dotR * 1.1}" height="${dotR * 0.36}" rx="1" fill="#121214" />
-      `;
-    } else if (status === 'offline') {
-      statusShape = `
-        <circle cx="${cx}" cy="${cy}" r="${dotR}" fill="${statusColor}" />
-        <circle cx="${cx}" cy="${cy}" r="${dotR * 0.48}" fill="#121214" />
-      `;
-    } else {
-      statusShape = `<circle cx="${cx}" cy="${cy}" r="${dotR}" fill="${statusColor}" />`;
-    }
-  }
-
-  const innerContent = avatarUrl
-    ? `<circle cx="${r}" cy="${r}" r="${r}" fill="${color}" />
-       <image href="${avatarUrl}" x="0" y="0" width="${size}" height="${size}" preserveAspectRatio="xMidYMid slice" />`
-    : `<circle cx="${r}" cy="${r}" r="${r}" fill="${color}" />
-       <text x="50%" y="52%" text-anchor="middle" dominant-baseline="central" fill="#ffffff" font-family="Inter, sans-serif" font-weight="700" font-size="${fontSize}">${initials}</text>`;
+  const dotSize = size >= 70 ? 22 : size >= 38 ? 13 : 11;
+  const borderW = size >= 70 ? 4 : 2.5;
+  const statusCls = status ? `dc-av-dot status-${status}` : '';
 
   return `
-    <svg class="dc-avatar-svg" viewBox="0 0 ${size} ${size}" width="${size}" height="${size}">
-      <defs>
-        <mask id="${id}">
-          <circle cx="${r}" cy="${r}" r="${r}" fill="white" />
-          ${hasStatus ? `<circle cx="${cx}" cy="${cy}" r="${cutR}" fill="black" />` : ''}
-        </mask>
-      </defs>
-      <g mask="url(#${id})">
-        ${innerContent}
-      </g>
-      ${statusShape}
-    </svg>
+    <div class="dc-av-root" style="width:${size}px;height:${size}px">
+      <div class="dc-av-circle" style="background:${color};font-size:${fontSize}px">
+        ${avatarUrl
+          ? `<img class="dc-av-img" src="${avatarUrl}" alt="" loading="lazy" />`
+          : `<span>${initials}</span>`
+        }
+      </div>
+      ${status ? `<span class="${statusCls}" style="width:${dotSize}px;height:${dotSize}px;border-width:${borderW}px"></span>` : ''}
+    </div>
   `;
 }

@@ -21,14 +21,32 @@ export async function listenTelecordEvents(handler) {
 
 const pendingAvatarFetches = new Set();
 
+function dataUrlToBlobUrl(dataUrl, fallbackMime = 'application/octet-stream') {
+  try {
+    const comma = dataUrl.indexOf(',');
+    if (comma < 0) return dataUrl;
+    const header = dataUrl.slice(0, comma);
+    const mimeMatch = header.match(/data:([^;]+);/);
+    const mime = mimeMatch ? mimeMatch[1] : fallbackMime;
+    const bstr = atob(dataUrl.slice(comma + 1));
+    const len = bstr.length;
+    const bytes = new Uint8Array(len);
+    for (let i = 0; i < len; i++) bytes[i] = bstr.charCodeAt(i);
+    return URL.createObjectURL(new Blob([bytes], { type: mime }));
+  } catch {
+    return dataUrl;
+  }
+}
+
 export async function requestAvatar(peerId, onLoaded) {
   if (!isTauriRuntime() || !peerId) return;
   if (peerId in state.avatars || pendingAvatarFetches.has(peerId)) return;
   pendingAvatarFetches.add(peerId);
   try {
-    const url = await invoke('get_avatar', { peerId });
-    state.avatars[peerId] = url || null;
-    if (url && onLoaded) onLoaded(peerId, url);
+    const dataUrl = await invoke('get_avatar', { peerId });
+    const blobUrl = dataUrl ? dataUrlToBlobUrl(dataUrl, 'image/jpeg') : null;
+    state.avatars[peerId] = blobUrl;
+    if (blobUrl && onLoaded) onLoaded(peerId, blobUrl);
   } catch {
     state.avatars[peerId] = null;
   } finally {
@@ -49,6 +67,10 @@ export async function requestMedia(tgChatId, tgMsgId, onLoaded) {
   state.mediaCache[key] = 'loading';
   try {
     const payload = await invoke('get_media', { chatId: tgChatId, msgId: tgMsgId });
+    if (payload?.dataUrl) {
+      payload.blobUrl = dataUrlToBlobUrl(payload.dataUrl, payload.mime);
+      delete payload.dataUrl; // free huge base64 string from memory
+    }
     state.mediaCache[key] = payload || 'error';
     if (payload && onLoaded) onLoaded(key, payload);
     return payload;

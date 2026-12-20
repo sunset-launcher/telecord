@@ -990,24 +990,24 @@ fn map_user_status(status: &tl::enums::UserStatus) -> (String, String) {
 
 fn media_label(media: &Media) -> &'static str {
     match media {
-        Media::Photo(_) => "📷 Фото",
-        Media::Sticker(_) => "✨ Стикер",
+        Media::Photo(_) => "Фото",
+        Media::Sticker(_) => "Стикер",
         Media::Document(doc) => {
             let mime = doc.mime_type().unwrap_or("");
             if mime.starts_with("audio/ogg") || mime.starts_with("audio/") {
-                "🎤 Голосовое / аудио"
+                "Голосовое сообщение"
             } else if mime.starts_with("video/") {
-                "🎬 Видео"
+                "Видео"
             } else if mime.starts_with("image/") {
-                "🖼 Изображение"
+                "Изображение"
             } else {
-                "📎 Файл"
+                "Файл"
             }
         }
-        Media::Contact(_) => "👤 Контакт",
-        Media::Poll(_) => "📊 Опрос",
-        Media::Geo(_) | Media::GeoLive(_) | Media::Venue(_) => "📍 Геолокация",
-        _ => "📎 Медиа",
+        Media::Contact(_) => "Контакт",
+        Media::Poll(_) => "Опрос",
+        Media::Geo(_) | Media::GeoLive(_) | Media::Venue(_) => "Геолокация",
+        _ => "Медиа",
     }
 }
 
@@ -1027,13 +1027,16 @@ fn build_cached_media(media: Media) -> Option<CachedMediaRef> {
                 .to_string();
             let kind = if mime.starts_with("image/") {
                 "sticker"
+            } else if mime.starts_with("video/") {
+                "video-sticker"
             } else {
                 "document"
             };
+            let ext = if mime.contains("webm") { "webm" } else { "webp" };
             Some(CachedMediaRef {
                 kind: kind.into(),
                 mime,
-                file_name: format!("sticker_{}.webp", st.document.id()),
+                file_name: format!("sticker_{}.{ext}", st.document.id()),
                 media,
             })
         }
@@ -1051,6 +1054,8 @@ fn build_cached_media(media: Media) -> Option<CachedMediaRef> {
                 "voice"
             } else if mime.starts_with("image/") {
                 "photo"
+            } else if mime.contains("webm") && name.ends_with(".webm") {
+                "video-sticker"
             } else if mime.starts_with("video/") {
                 "video"
             } else {
@@ -1072,6 +1077,8 @@ fn ext_for_mime(mime: &str, kind: &str) -> &'static str {
         "jpg"
     } else if mime.contains("png") {
         "png"
+    } else if mime.contains("webm") || kind == "video-sticker" {
+        "webm"
     } else if mime.contains("webp") || kind == "sticker" {
         "webp"
     } else if mime.contains("gif") {
@@ -1110,12 +1117,14 @@ fn tg_message_to_dto(msg: &TgMessage, chat_id: i64) -> MessageDto {
             let mime = st.document.mime_type().unwrap_or("image/webp").to_string();
             let kind = if mime.starts_with("image/") {
                 "sticker"
+            } else if mime.starts_with("video/") {
+                "video-sticker"
             } else {
                 "document"
             };
             (
                 Some(kind.into()),
-                Some(format!("{} Стикер", st.emoji())),
+                Some("Стикер".into()),
                 Some(mime),
                 st.document.size().map(|s| s as u64),
                 None,
@@ -1135,6 +1144,8 @@ fn tg_message_to_dto(msg: &TgMessage, chat_id: i64) -> MessageDto {
                 "voice"
             } else if mime.starts_with("image/") {
                 "photo"
+            } else if mime.contains("webm") && name.ends_with(".webm") {
+                "video-sticker"
             } else if mime.starts_with("video/") {
                 "video"
             } else {

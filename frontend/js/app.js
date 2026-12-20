@@ -41,8 +41,14 @@ const t = createTranslator(() => state.settings.lang || 'en');
 let authState = { step: 'disconnected', method: 'qr', phone: '', hint: '', qrSvg: '', error: '', busy: false };
 let qrPollTimer = null;
 
-const EMOJIS = ['😂', '🔥', '❤️', '👀', '🦀', '⚡', '💀', '👍', '👎', '🤔', '🎉', '🚀', '😎', '🙏', '✅', '❌', '🤡', '💯', '👾', '👻', '✨'];
-const HOVER_FACES = ['😀', '😎', '🥳', '🤩', '😂', '😈', '👻', '🔥', '🦀', '👾', '🫠', '🫡', '😏', '🤯'];
+const EMOJIS = [];
+const FONTS = [
+  { id: 'inter', name: 'Inter', sample: 'Clean Modern' },
+  { id: 'manrope', name: 'Manrope', sample: 'Geometric' },
+  { id: 'jakarta', name: 'Plus Jakarta', sample: 'Soft UI' },
+  { id: 'grotesk', name: 'Space Grotesk', sample: 'Tech' },
+  { id: 'mono', name: 'JetBrains Mono', sample: 'Monospace' },
+];
 
 // Smooth 60fps Voice Player (real <audio> for Telegram .ogg voice notes + rAF demo fallback!)
 const voicePlayer = {
@@ -104,18 +110,20 @@ async function toggleVoicePlayback(msgId) {
   voicePlayer.durationSec = msg?.voice?.durationSec || 24;
   if (voicePlayer.progress >= 1) voicePlayer.progress = 0;
 
-  // If real Telegram voice message in Tauri, download & play actual audio!
+  // If real Telegram voice message in Tauri, download & play actual audio via Blob URL!
   if (isTauriRuntime() && msg?.tgChatId && msg?.tgMsgId) {
     const payload = await requestMedia(msg.tgChatId, msg.tgMsgId);
-    if (payload?.dataUrl) {
-      const audio = new Audio(payload.dataUrl);
+    const srcUrl = payload?.blobUrl || payload?.dataUrl;
+    if (srcUrl) {
+      const audio = new Audio(srcUrl);
+      audio.preload = 'auto';
       voicePlayer.audio = audio;
       audio.addEventListener('loadedmetadata', () => {
         if (audio.duration && isFinite(audio.duration)) {
           voicePlayer.durationSec = Math.max(1, Math.round(audio.duration));
         }
       });
-      audio.play().catch((err) => toast(`Audio error: ${err}`));
+      audio.play().catch((err) => toast(`Audio: ${err}`));
       const tickAudio = () => {
         if (!voicePlayer.audio || voicePlayer.audio.paused || voicePlayer.audio.ended) {
           stopVoiceLoop();
@@ -573,7 +581,7 @@ function renderMessageRow(m, isStart) {
       <span class="dc-msg-author" data-user-popout="${author.id}" style="${author.roleColor ? `color:${author.roleColor}` : ''}">${esc(author.name)}</span>
       ${author.isBot ? `<span class="dc-bot-tag">APP</span>` : ''}
       <span class="dc-msg-time">${esc(m.time)}</span>
-      ${m.silent ? `<span class="dc-msg-time" title="Тихое сообщение">🔕</span>` : ''}
+      ${m.silent ? `<span class="dc-msg-time" style="display:inline-flex;width:13px;height:13px;vertical-align:-2px" title="${esc(t('silentTip'))}">${Icons.bellOff}</span>` : ''}
     </div>
   ` : '';
 
@@ -598,34 +606,43 @@ function renderMessageRow(m, isStart) {
   if (m.mediaKind && m.tgChatId && m.tgMsgId) {
     const mKey = `${m.tgChatId}:${m.tgMsgId}`;
     const cached = state.mediaCache[mKey];
+    const srcUrl = cached && cached !== 'loading' && cached !== 'error' ? (cached.blobUrl || cached.dataUrl) : null;
 
-    if (m.mediaKind === 'photo' || m.mediaKind === 'sticker') {
+    if (m.mediaKind === 'photo' || m.mediaKind === 'sticker' || m.mediaKind === 'video-sticker') {
       if (!cached && isTauriRuntime()) {
         requestMedia(m.tgChatId, m.tgMsgId, () => scheduleUiRefresh());
       }
-      if (cached && cached !== 'loading' && cached !== 'error' && cached.dataUrl) {
-        if (m.mediaKind === 'sticker') {
-          realMediaHtml = `<img class="dc-real-sticker" src="${cached.dataUrl}" alt="${esc(m.mediaName || 'Sticker')}" />`;
+      if (srcUrl) {
+        if (m.mediaKind === 'video-sticker') {
+          realMediaHtml = `<video class="dc-real-sticker" src="${srcUrl}" autoplay loop muted playsinline></video>`;
+        } else if (m.mediaKind === 'sticker') {
+          realMediaHtml = `<img class="dc-real-sticker" src="${srcUrl}" alt="${esc(m.mediaName || 'Sticker')}" />`;
         } else {
           realMediaHtml = `
             <div class="dc-real-photo-wrap" data-real-lightbox="${mKey}">
-              <img class="dc-real-photo" src="${cached.dataUrl}" alt="${esc(m.mediaName || 'Photo')}" />
+              <img class="dc-real-photo" src="${srcUrl}" alt="${esc(m.mediaName || 'Photo')}" />
             </div>
           `;
         }
       } else {
-        realMediaHtml = `<button type="button" class="dc-media-placeholder" data-load-media="${m.tgChatId}:${m.tgMsgId}">${cached === 'loading' ? '⏳ Загрузка фото...' : '📷 Загрузить фото'}</button>`;
+        const iconSvg = m.mediaKind === 'photo' ? Icons.photo : Icons.sticker;
+        const label = cached === 'loading' ? '...' : (m.mediaKind === 'photo' ? 'Фото' : 'Стикер');
+        realMediaHtml = `<button type="button" class="dc-media-placeholder" data-load-media="${m.tgChatId}:${m.tgMsgId}"><span style="width:16px;height:16px;display:inline-flex">${iconSvg}</span><span>${label}</span></button>`;
       }
     } else if (m.mediaKind === 'video' || m.mediaKind === 'document') {
       const sizeStr = formatBytes(m.mediaSize);
-      if (cached && cached !== 'loading' && cached !== 'error' && cached.dataUrl && m.mediaKind === 'video') {
-        realMediaHtml = `<video controls style="margin-top:6px;max-width:420px;max-height:320px;border-radius:8px;display:block" src="${cached.dataUrl}"></video>`;
+      if (srcUrl && m.mediaKind === 'video') {
+        realMediaHtml = `<video controls style="margin-top:6px;max-width:420px;max-height:320px;border-radius:8px;display:block" src="${srcUrl}"></video>`;
       } else {
+        const fIcon = m.mediaKind === 'video' ? Icons.film : Icons.file;
         realMediaHtml = `
           <div class="dc-file-card" data-load-media="${m.tgChatId}:${m.tgMsgId}">
-            <div style="min-width:0">
-              <div class="dc-file-name">${m.mediaKind === 'video' ? '🎬' : '📎'} ${esc(m.mediaName || 'Файл')}</div>
-              <div class="dc-file-meta">${cached === 'loading' ? 'Загрузка...' : `${sizeStr || 'Файл Telegram'} · нажмите для загрузки`}</div>
+            <div style="display:flex;align-items:center;gap:10px;min-width:0">
+              <span style="width:20px;height:20px;display:inline-flex;color:var(--interactive-normal);flex-shrink:0">${fIcon}</span>
+              <div style="min-width:0">
+                <div class="dc-file-name">${esc(m.mediaName || 'Файл')}</div>
+                <div class="dc-file-meta">${cached === 'loading' ? '...' : `${sizeStr || 'Telegram'}`}</div>
+              </div>
             </div>
           </div>
         `;
@@ -684,10 +701,6 @@ function renderMessageRow(m, isStart) {
   return `
     <div class="${rowCls}" id="msg-${m.id}" data-msg-id="${m.id}" data-chat-id="${m.chatId}">
       <div class="dc-msg-toolbar">
-        <button class="dc-tb-btn" data-react-msg="${m.id}" data-react-emoji="😂" title="😂">😂</button>
-        <button class="dc-tb-btn" data-react-msg="${m.id}" data-react-emoji="🔥" title="🔥">🔥</button>
-        <button class="dc-tb-btn" data-react-msg="${m.id}" data-react-emoji="❤️" title="❤️">❤️</button>
-        <div class="dc-tb-sep"></div>
         <button class="dc-tb-btn" data-reply-msg="${m.id}" title="${esc(t('reply'))}">${Icons.reply}</button>
         ${m.authorId === 'me' && !m.deleted ? `<button class="dc-tb-btn" data-edit-msg="${m.id}" title="${esc(t('editMsg'))}">${Icons.edit}</button>` : ''}
         <button class="dc-tb-btn" data-open-more="${m.id}" title="${esc(t('more'))}">${Icons.more}</button>
@@ -756,9 +769,6 @@ function renderRightPanel({ animate = false } = {}) {
         <div class="dc-dm-banner" style="background:linear-gradient(135deg, ${u.banner || u.color}, ${u.color})"></div>
         <div class="dc-dm-head-row">
           <div class="dc-dm-avatar-wrap">${renderAvatarSVG({ initials: u.initials, color: u.color, status: u.status, size: 70, avatarUrl: dmAvUrl })}</div>
-          <div class="dc-popout-badges">
-            <span>🦀</span><span>⚡</span>
-          </div>
         </div>
         <div class="dc-dm-body">
           <div class="dc-dm-display">${esc(u.name)}</div>
@@ -911,10 +921,7 @@ function openUserPopout(userId, anchorEl) {
     </div>
     <div class="dc-popout-top-row">
       <div class="dc-popout-av">${renderAvatarSVG({ initials: u.initials, color: u.color, status: u.status, size: 76, avatarUrl: popAvUrl })}</div>
-      ${u.activity
-        ? `<div class="dc-status-bubble">${esc(u.activity)}</div>`
-        : `<div class="dc-popout-badges"><span>🦀</span><span>⚡</span></div>`
-      }
+      ${u.activity ? `<div class="dc-status-bubble">${esc(u.activity)}</div>` : ''}
     </div>
     <div class="dc-popout-body">
       <div class="dc-popout-name-row">
@@ -1015,15 +1022,10 @@ function openContextMenu(e, msg) {
     });
   }
 
-  menu.innerHTML = `
-    <div class="dc-ctx-reacts">
-      ${['😂', '🔥', '❤️', '👀'].map(em => `<button class="dc-ctx-react-btn" data-ctx-react="${em}">${em}</button>`).join('')}
-    </div>
-    ${actions.map((a, i) => a.sep
+  menu.innerHTML = actions.map((a, i) => a.sep
       ? '<div class="dc-ctx-sep"></div>'
       : `<button class="dc-ctx-item ${a.danger ? 'danger' : ''}" data-ctx-i="${i}"><span>${a.label}</span>${a.icon}</button>`
-    ).join('')}
-  `;
+    ).join('');
 
   menu.classList.remove('hidden');
   const rect = menu.getBoundingClientRect();
@@ -1161,6 +1163,17 @@ function renderSettings() {
               </div>
               <div style="font-weight:600;color:var(--header-primary);font-size:13.5px">${esc(th.name)}</div>
               <div style="font-size:11.5px;color:var(--text-muted);margin-top:2px">${th.desc}</div>
+            </button>
+          `).join('')}
+        </div>
+      </div>
+      <div class="dc-s-card">
+        <div class="dc-s-title" style="margin-bottom:10px">Шрифт / Font</div>
+        <div class="dc-density-grid" style="grid-template-columns:repeat(3,1fr)">
+          ${FONTS.map(f => `
+            <button class="dc-density-btn ${s.font === f.id ? 'active' : ''}" data-font-set="${f.id}">
+              <div>${f.name}</div>
+              <div style="font-size:11px;font-weight:400;color:var(--text-muted)">${f.sample}</div>
             </button>
           `).join('')}
         </div>
@@ -1416,11 +1429,7 @@ function syncStaticLocalizedText() {
 function initStatic() {
   document.getElementById('btn-attach').innerHTML = Icons.plusCircle;
   const emojiBtn = document.getElementById('btn-emoji');
-  emojiBtn.innerHTML = `<span class="dc-emoji-morph">😀</span>`;
-  emojiBtn.addEventListener('mouseenter', () => {
-    const face = HOVER_FACES[Math.floor(Math.random() * HOVER_FACES.length)];
-    emojiBtn.innerHTML = `<span class="dc-emoji-morph">${face}</span>`;
-  });
+  if (emojiBtn) emojiBtn.classList.add('hidden');
   syncStaticLocalizedText();
 }
 
@@ -1451,7 +1460,7 @@ function renderAttachPreview() {
   box.classList.remove('hidden');
   box.innerHTML = `
     <div style="display:flex;align-items:center;gap:10px;min-width:0">
-      ${f.previewUrl ? `<img class="dc-attach-thumb" src="${f.previewUrl}" alt="" />` : '<span style="font-size:22px">📎</span>'}
+      ${f.previewUrl ? `<img class="dc-attach-thumb" src="${f.previewUrl}" alt="" />` : `<span style="width:22px;height:22px;display:inline-flex;color:var(--interactive-normal)">${Icons.file}</span>`}
       <div style="min-width:0">
         <div style="font-size:13.5px;font-weight:600;color:var(--header-primary);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(f.name)}</div>
         <div style="font-size:11.5px;color:var(--text-muted)">${formatBytes(f.size)} · ${f.isPhoto ? 'Фото' : 'Файл'}</div>
@@ -1834,9 +1843,10 @@ function bindEvents() {
     const realLb = e.target.closest('[data-real-lightbox]');
     if (realLb) {
       const payload = state.mediaCache[realLb.dataset.realLightbox];
-      if (payload?.dataUrl) {
+      const srcUrl = payload?.blobUrl || payload?.dataUrl;
+      if (srcUrl) {
         document.getElementById('dc-lightbox').innerHTML = `
-          <img src="${payload.dataUrl}" alt="${esc(payload.fileName || '')}" style="display:block;max-width:88vw;max-height:82vh;object-fit:contain" />
+          <img src="${srcUrl}" alt="${esc(payload.fileName || '')}" style="display:block;max-width:88vw;max-height:82vh;object-fit:contain" />
         `;
         document.getElementById('dc-lightbox-backdrop').classList.remove('hidden');
       }
@@ -1850,9 +1860,10 @@ function bindEvents() {
       const mid = Number(midStr);
       requestMedia(cid, mid, (key, payload) => {
         scheduleUiRefresh();
-        if (payload?.kind === 'document' && payload?.dataUrl) {
+        const dlUrl = payload?.blobUrl || payload?.dataUrl;
+        if (payload?.kind === 'document' && dlUrl) {
           const a = document.createElement('a');
-          a.href = payload.dataUrl;
+          a.href = dlUrl;
           a.download = payload.fileName || 'file';
           a.click();
         }
@@ -1986,6 +1997,14 @@ function bindEvents() {
     if (thBtn) {
       state.settings.theme = thBtn.dataset.themeSet;
       state.settings.customColors = { rail: '', sidebar: '', chat: '', members: '' };
+      saveSettings();
+      applyVisualSettings();
+      renderSettings();
+      return;
+    }
+    const fontBtn = e.target.closest('[data-font-set]');
+    if (fontBtn) {
+      state.settings.font = fontBtn.dataset.fontSet;
       saveSettings();
       applyVisualSettings();
       renderSettings();

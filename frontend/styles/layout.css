@@ -611,14 +611,54 @@ body.settings-open .dc-layer {
   flex-shrink: 0;
 }
 
-/* Avatar SVG */
+/* Pure HTML Avatar + Status Cutout Ring (100% WebKitGTK compatible!) */
+.dc-av-root {
+  position: relative;
+  display: inline-flex;
+  flex-shrink: 0;
+}
+.dc-av-circle {
+  width: 100%;
+  height: 100%;
+  border-radius: 50%;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #ffffff;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+}
+.dc-av-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+.dc-av-dot {
+  position: absolute;
+  right: -1px;
+  bottom: -1px;
+  border-radius: 50%;
+  border-style: solid;
+  border-color: var(--bg-sidebar);
+  background: var(--status-offline);
+}
+.dc-av-dot.status-online { background: var(--status-online); }
+.dc-av-dot.status-idle { background: var(--status-idle); }
+.dc-av-dot.status-dnd { background: var(--status-dnd); }
+.dc-av-dot.status-ghost { background: var(--status-ghost); }
+.dc-av-dot.status-offline { background: var(--status-offline); }
+.dc-user-bar .dc-av-dot { border-color: var(--bg-base-low); }
+.dc-popout .dc-av-dot { border-color: var(--bg-surface-high); }
+.dc-dm-profile .dc-av-dot { border-color: var(--bg-members); }
+
 .dc-avatar-box {
   position: relative;
   width: 32px;
   height: 32px;
   flex-shrink: 0;
 }
-.dc-avatar-svg { width: 100%; height: 100%; display: block; }
 
 /* ---------- Signature 2025/2026 Floating User Panel Dock (8px exact radius) ---------- */
 .dc-floating-dock {
