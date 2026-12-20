@@ -41,14 +41,26 @@ function loadSettings() {
 
 const IS_TAURI = Boolean(window.__TAURI__?.core?.invoke);
 
+const TAURI_SERVERS = [
+  { id: 'home', name: 'Личные сообщения', icon: 'home', isHome: true },
+  { id: 'srv-dev', name: 'Группы', initials: 'ГР', color: '#5865f2', icon: 'members' },
+  { id: 'srv-channels', name: 'Каналы', initials: 'КН', color: '#ea580c', icon: 'announce' },
+  { id: 'srv-all', name: 'Все чаты', initials: 'TG', color: '#2aabee', icon: 'folder' },
+];
+
+const INITIAL_ME = IS_TAURI
+  ? { id: 'me', tgId: null, name: 'Вы', handle: '@me', initials: 'ВЫ', color: '#5865f2', banner: '#3b42a8', status: 'online', activity: '', bio: '' }
+  : CURRENT_USER;
+
 export const state = {
-  user: IS_TAURI
-    ? { id: 'me', name: 'Telecord', handle: '@connecting', initials: 'TC', color: '#5865f2', banner: '#3b42a8', status: 'online', activity: '', bio: '' }
-    : CURRENT_USER,
-  servers: SERVERS,
-  users: IS_TAURI ? {} : USERS,
+  user: INITIAL_ME,
+  servers: IS_TAURI ? TAURI_SERVERS : SERVERS,
+  users: IS_TAURI ? { me: INITIAL_ME } : USERS,
   chats: IS_TAURI ? [] : structuredClone(INITIAL_CHATS),
   messagesByChat: IS_TAURI ? {} : structuredClone(INITIAL_MESSAGES),
+  avatars: {},     // peerId -> dataUrl | null
+  mediaCache: {},  // `${chatId}:${msgId}` -> MediaPayload | 'loading' | 'error'
+  pendingFile: null, // { name, base64, mime, size, isPhoto, previewUrl }
   settings: loadSettings(),
 
   activeServerId: IS_TAURI ? 'srv-all' : 'srv-dev',

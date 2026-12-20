@@ -1,7 +1,9 @@
 use std::collections::HashMap;
+use std::io::Cursor;
 use std::sync::Arc;
 
 use base64::Engine as _;
+use grammers_client::media::{ChatPhoto, Media};
 use grammers_client::message::{InputMessage, Message as TgMessage};
 use grammers_client::peer::Peer;
 use grammers_client::sender::UpdatesConfiguration;
@@ -15,8 +17,8 @@ use tracing::{error, info, warn};
 
 use crate::db::{CacheDb, DbError, format_timestamp};
 use crate::models::{
-    AppConfig, AuthStatus, ChatSummary, MessageDto, QrLoginResult, TelecordEvent, color_for_id,
-    make_initials,
+    AppConfig, AuthStatus, ChatSummary, MediaPayload, MessageDto, QrLoginResult, TelecordEvent,
+    color_for_id, make_initials,
 };
 use crate::session_store::FileSession;
 
@@ -46,6 +48,13 @@ pub enum EngineError {
     Telegram(String),
 }
 
+struct CachedMediaRef {
+    media: Media,
+    kind: String,
+    mime: String,
+    file_name: String,
+}
+
 struct ActiveSession {
     client: Client,
     api_id: i32,
@@ -53,6 +62,8 @@ struct ActiveSession {
     login_token: Option<grammers_client::client::LoginToken>,
     password_token: Option<grammers_client::client::PasswordToken>,
     peers: HashMap<i64, PeerRef>,
+    peer_photos: HashMap<i64, ChatPhoto>,
+    msg_media: HashMap<(i64, i32), CachedMediaRef>,
     updates_started: bool,
     pending_updates_rx: Option<mpsc::Receiver<grammers_client::session::updates::UpdatesLike>>,
     _pool_task: tokio::task::JoinHandle<()>,
@@ -88,7 +99,6 @@ impl TelecordEngine {
         Ok(cfg)
     }
 
-    /// Connects to Telegram MTProto using the provided API ID & API Hash.
     pub async fn connect(
         self: &Arc<Self>,
         api_id: i32,
@@ -118,6 +128,7 @@ impl TelecordEngine {
             .await
             .map_err(|e| EngineError::Telegram(e.to_string()))?;
 
+        let mut peer_photos = HashMap::new();
         let status = if authorized {
             let me = client
                 .get_me()
@@ -129,6 +140,10 @@ impl TelecordEngine {
                 .username()
                 .map(|u| format!("@{u}"))
                 .unwrap_or_else(|| format!("id:{uid}"));
+            let me_peer = Peer::User(me);
+            if let Ok(Some(cp)) = me_peer.photo(false).await {
+                peer_photos.insert(uid, cp);
+            }
             AuthStatus::Authorized {
                 user_id: uid,
                 name,
@@ -147,6 +162,8 @@ impl TelecordEngine {
                 login_token: None,
                 password_token: None,
                 peers: HashMap::new(),
+                peer_photos,
+                msg_media: HashMap::new(),
                 updates_started: false,
                 pending_updates_rx: Some(updates),
                 _pool_task: pool_task,
@@ -179,13 +196,22 @@ impl TelecordEngine {
                     .await
                     .map_err(|e| EngineError::Telegram(e.to_string()))?;
                 let uid = me.raw.id();
+                let name = me.full_name();
+                let handle = me
+                    .username()
+                    .map(|u| format!("@{u}"))
+                    .unwrap_or_else(|| format!("id:{uid}"));
+                let me_peer = Peer::User(me);
+                if let Ok(Some(cp)) = me_peer.photo(false).await {
+                    let mut guard = self.session.lock().await;
+                    if let Some(s) = guard.as_mut() {
+                        s.peer_photos.insert(uid, cp);
+                    }
+                }
                 return Ok(AuthStatus::Authorized {
                     user_id: uid,
-                    name: me.full_name(),
-                    handle: me
-                        .username()
-                        .map(|u| format!("@{u}"))
-                        .unwrap_or_else(|| format!("id:{uid}")),
+                    name,
+                    handle,
                 });
             }
             return Ok(AuthStatus::NeedPhone);
@@ -201,7 +227,6 @@ impl TelecordEngine {
         Ok(AuthStatus::Disconnected)
     }
 
-    /// Exports or polls a Telegram QR login token (`tg://login?token=...`) and renders a crisp SVG QR.
     pub async fn export_qr_login(self: &Arc<Self>) -> Result<QrLoginResult, EngineError> {
         let (client, api_id, api_hash) = {
             let guard = self.session.lock().await;
@@ -274,6 +299,13 @@ impl TelecordEngine {
                     .username()
                     .map(|u| format!("@{u}"))
                     .unwrap_or_else(|| format!("id:{uid}"));
+                let me_peer = Peer::User(me);
+                if let Ok(Some(cp)) = me_peer.photo(false).await {
+                    let mut guard = self.session.lock().await;
+                    if let Some(s) = guard.as_mut() {
+                        s.peer_photos.insert(uid, cp);
+                    }
+                }
                 self.start_updates_loop().await;
                 let status = AuthStatus::Authorized {
                     user_id: uid,
@@ -387,6 +419,7 @@ impl TelecordEngine {
         let mut dialogs = client.iter_dialogs();
         let mut out = Vec::new();
         let mut new_peers = HashMap::new();
+        let mut new_photos = HashMap::new();
 
         while let Some(dialog) = dialogs
             .next()
@@ -399,22 +432,43 @@ impl TelecordEngine {
                 new_peers.insert(chat_id, peer_ref);
             }
 
+            let has_photo = match peer.photo(false).await {
+                Ok(Some(cp)) => {
+                    new_photos.insert(chat_id, cp);
+                    true
+                }
+                _ => false,
+            };
+
             let name = peer.name().unwrap_or("Unknown").to_string();
             let handle = peer
                 .username()
                 .map(|u| format!("@{u}"))
                 .unwrap_or_else(|| format!("id:{chat_id}"));
-            let chat_type = match peer {
-                Peer::User(_) => "dm",
-                Peer::Group(_) | Peer::Community(_) => "group",
-                Peer::Channel(_) => "channel",
-            }
-            .to_string();
+
+            let (chat_type, status, status_text) = match peer {
+                Peer::User(u) => {
+                    let (st, st_text) = map_user_status(u.status());
+                    let ctype = if u.is_self() { "saved" } else { "dm" };
+                    (ctype.to_string(), st, st_text)
+                }
+                Peer::Group(_) | Peer::Community(_) => {
+                    ("group".to_string(), String::new(), String::new())
+                }
+                Peer::Channel(_) => ("channel".to_string(), String::new(), String::new()),
+            };
 
             let (last_message, last_time) = match dialog.last_message {
                 Some(ref m) => {
                     let (_, short_t, _) = format_timestamp(m.date().as_second());
-                    (m.text().to_string(), short_t)
+                    let preview = if !m.text().is_empty() {
+                        m.text().to_string()
+                    } else if let Some(media) = m.media() {
+                        media_label(&media).to_string()
+                    } else {
+                        String::new()
+                    };
+                    (preview, short_t)
                 }
                 None => (String::new(), String::new()),
             };
@@ -424,6 +478,9 @@ impl TelecordEngine {
                 chat_type,
                 initials: make_initials(&name),
                 color: color_for_id(chat_id),
+                status,
+                status_text,
+                has_photo,
                 name,
                 handle,
                 unread: 0,
@@ -439,6 +496,7 @@ impl TelecordEngine {
         let mut guard = self.session.lock().await;
         if let Some(sess) = guard.as_mut() {
             sess.peers.extend(new_peers);
+            sess.peer_photos.extend(new_photos);
         }
         Ok(out)
     }
@@ -459,17 +517,191 @@ impl TelecordEngine {
             (sess.client.clone(), peer_ref)
         };
 
+        let mut new_photos = HashMap::new();
+        let mut new_media = HashMap::new();
+
         let mut iter = client.iter_messages(peer_ref).limit(limit);
         while let Some(msg) = iter
             .next()
             .await
             .map_err(|e| EngineError::Telegram(e.to_string()))?
         {
+            if let Some(sender) = msg.sender() {
+                let sid = sender.id().bare_id().unwrap_or(0);
+                if sid != 0 && !new_photos.contains_key(&sid) {
+                    if let Ok(Some(cp)) = sender.photo(false).await {
+                        new_photos.insert(sid, cp);
+                    }
+                }
+            }
+
+            if let Some(media) = msg.media() {
+                if let Some(cached) = build_cached_media(media) {
+                    new_media.insert((chat_id, msg.id()), cached);
+                }
+            }
+
             let dto = tg_message_to_dto(&msg, chat_id);
             let _ = self.db.upsert_message(&dto);
         }
 
+        {
+            let mut guard = self.session.lock().await;
+            if let Some(sess) = guard.as_mut() {
+                sess.peer_photos.extend(new_photos);
+                sess.msg_media.extend(new_media);
+            }
+        }
+
         Ok(self.db.get_chat_messages(chat_id, limit)?)
+    }
+
+    /// Downloads & caches a user/group/channel avatar as a JPEG base64 data URI.
+    pub async fn get_avatar(&self, peer_id: i64) -> Result<Option<String>, EngineError> {
+        let path = self.db.avatars_dir().join(format!("{peer_id}.jpg"));
+        if path.exists() {
+            if let Ok(bytes) = std::fs::read(&path) {
+                if !bytes.is_empty() {
+                    let b64 = base64::engine::general_purpose::STANDARD.encode(bytes);
+                    return Ok(Some(format!("data:image/jpeg;base64,{b64}")));
+                }
+            }
+        }
+
+        let (client, photo_opt) = {
+            let guard = self.session.lock().await;
+            let sess = guard.as_ref().ok_or(EngineError::NotConnected)?;
+            (sess.client.clone(), sess.peer_photos.get(&peer_id).cloned())
+        };
+
+        let Some(photo) = photo_opt else {
+            return Ok(None);
+        };
+
+        if let Err(e) = client.download_media(&photo, &path).await {
+            warn!("Failed to download avatar for {peer_id}: {e}");
+            let _ = std::fs::remove_file(&path);
+            return Ok(None);
+        }
+
+        let bytes = std::fs::read(&path).map_err(DbError::from)?;
+        if bytes.is_empty() {
+            let _ = std::fs::remove_file(&path);
+            return Ok(None);
+        }
+        let b64 = base64::engine::general_purpose::STANDARD.encode(bytes);
+        Ok(Some(format!("data:image/jpeg;base64,{b64}")))
+    }
+
+    /// Downloads & caches message media (photo, sticker, voice, document) and returns a data URL payload.
+    pub async fn get_media(
+        &self,
+        chat_id: i64,
+        msg_id: i32,
+    ) -> Result<Option<MediaPayload>, EngineError> {
+        let (client, cached_opt, peer_ref_opt) = {
+            let guard = self.session.lock().await;
+            let sess = guard.as_ref().ok_or(EngineError::NotConnected)?;
+            let cached = sess.msg_media.get(&(chat_id, msg_id)).map(|c| {
+                (
+                    c.media.clone(),
+                    c.kind.clone(),
+                    c.mime.clone(),
+                    c.file_name.clone(),
+                )
+            });
+            (
+                sess.client.clone(),
+                cached,
+                sess.peers.get(&chat_id).copied(),
+            )
+        };
+
+        // Check existing cached file on disk first
+        let db_msg = self.db.get_single_message(chat_id, msg_id)?;
+        let fallback_kind = db_msg
+            .as_ref()
+            .and_then(|m| m.media_kind.clone())
+            .unwrap_or_else(|| "document".into());
+        let fallback_mime = db_msg
+            .as_ref()
+            .and_then(|m| m.media_mime.clone())
+            .unwrap_or_else(|| "application/octet-stream".into());
+        let fallback_name = db_msg
+            .as_ref()
+            .and_then(|m| m.media_name.clone())
+            .unwrap_or_else(|| format!("file_{msg_id}"));
+
+        let ext = ext_for_mime(&fallback_mime, &fallback_kind);
+        let cache_path = self
+            .db
+            .media_dir()
+            .join(format!("{chat_id}_{msg_id}.{ext}"));
+
+        if cache_path.exists() {
+            if let Ok(bytes) = std::fs::read(&cache_path) {
+                if !bytes.is_empty() {
+                    let b64 = base64::engine::general_purpose::STANDARD.encode(bytes);
+                    return Ok(Some(MediaPayload {
+                        data_url: format!("data:{fallback_mime};base64,{b64}"),
+                        mime: fallback_mime,
+                        file_name: fallback_name,
+                        kind: fallback_kind,
+                    }));
+                }
+            }
+        }
+
+        // Resolve Media handle from RAM cache or fetch that single message from Telegram
+        let (media, kind, mime, file_name) = if let Some(tup) = cached_opt {
+            tup
+        } else if let Some(peer_ref) = peer_ref_opt {
+            let fetched = client
+                .get_messages_by_id(peer_ref, &[msg_id])
+                .await
+                .map_err(|e| EngineError::Telegram(e.to_string()))?;
+            let maybe_media = fetched
+                .into_iter()
+                .flatten()
+                .next()
+                .and_then(|m| m.media())
+                .and_then(build_cached_media);
+            match maybe_media {
+                Some(c) => (c.media, c.kind, c.mime, c.file_name),
+                None => return Ok(None),
+            }
+        } else {
+            return Ok(None);
+        };
+
+        let ext = ext_for_mime(&mime, &kind);
+        let target_path = self
+            .db
+            .media_dir()
+            .join(format!("{chat_id}_{msg_id}.{ext}"));
+
+        client
+            .download_media(&media, &target_path)
+            .await
+            .map_err(|e| EngineError::Telegram(e.to_string()))?;
+
+        let bytes = std::fs::read(&target_path).map_err(DbError::from)?;
+        // Cap inline base64 transfer at 12 MB so WebView never stalls on giant files
+        if bytes.len() > 12 * 1024 * 1024 {
+            return Err(EngineError::Telegram(format!(
+                "File saved to {} ({:.1} MB)",
+                target_path.display(),
+                bytes.len() as f64 / (1024.0 * 1024.0)
+            )));
+        }
+
+        let b64 = base64::engine::general_purpose::STANDARD.encode(bytes);
+        Ok(Some(MediaPayload {
+            data_url: format!("data:{mime};base64,{b64}"),
+            mime,
+            file_name,
+            kind,
+        }))
     }
 
     pub async fn send_message(
@@ -499,6 +731,67 @@ impl TelecordEngine {
             .send_message(peer_ref, input)
             .await
             .map_err(|e| EngineError::Telegram(e.to_string()))?;
+
+        let dto = tg_message_to_dto(&sent, chat_id);
+        let _ = self.db.upsert_message(&dto);
+        Ok(dto)
+    }
+
+    pub async fn send_file(
+        &self,
+        chat_id: i64,
+        file_name: String,
+        bytes_base64: String,
+        caption: String,
+        is_photo: bool,
+        reply_to: Option<i32>,
+        silent: bool,
+    ) -> Result<MessageDto, EngineError> {
+        let (client, peer_ref) = {
+            let guard = self.session.lock().await;
+            let sess = guard.as_ref().ok_or(EngineError::NotConnected)?;
+            let peer_ref = sess
+                .peers
+                .get(&chat_id)
+                .copied()
+                .ok_or(EngineError::ChatNotFound(chat_id))?;
+            (sess.client.clone(), peer_ref)
+        };
+
+        let bytes = base64::engine::general_purpose::STANDARD
+            .decode(bytes_base64.trim())
+            .map_err(|e| EngineError::Telegram(format!("Invalid file base64: {e}")))?;
+
+        let size = bytes.len();
+        let mut cursor = Cursor::new(bytes);
+        let uploaded = client
+            .upload_stream(&mut cursor, size, file_name)
+            .await
+            .map_err(|e| EngineError::Telegram(format!("Upload failed: {e}")))?;
+
+        let mut input = InputMessage::new().text(caption).silent(silent);
+        if let Some(rid) = reply_to {
+            input = input.reply_to(Some(rid));
+        }
+        input = if is_photo {
+            input.photo(uploaded)
+        } else {
+            input.document(uploaded)
+        };
+
+        let sent = client
+            .send_message(peer_ref, input)
+            .await
+            .map_err(|e| EngineError::Telegram(e.to_string()))?;
+
+        if let Some(media) = sent.media() {
+            if let Some(cached) = build_cached_media(media) {
+                let mut guard = self.session.lock().await;
+                if let Some(sess) = guard.as_mut() {
+                    sess.msg_media.insert((chat_id, sent.id()), cached);
+                }
+            }
+        }
 
         let dto = tg_message_to_dto(&sent, chat_id);
         let _ = self.db.upsert_message(&dto);
@@ -625,6 +918,14 @@ impl TelecordEngine {
         match update {
             Update::NewMessage(msg) => {
                 let chat_id = msg.peer_id().bare_id().unwrap_or(0);
+                if let Some(media) = msg.media() {
+                    if let Some(cached) = build_cached_media(media) {
+                        let mut guard = self.session.lock().await;
+                        if let Some(sess) = guard.as_mut() {
+                            sess.msg_media.insert((chat_id, msg.id()), cached);
+                        }
+                    }
+                }
                 let dto = tg_message_to_dto(&msg, chat_id);
                 if let Err(e) = self.db.upsert_message(&dto) {
                     warn!("Failed to cache incoming message: {e}");
@@ -673,6 +974,119 @@ impl TelecordEngine {
     }
 }
 
+fn map_user_status(status: &tl::enums::UserStatus) -> (String, String) {
+    match status {
+        tl::enums::UserStatus::Online(_) => ("online".into(), "В сети".into()),
+        tl::enums::UserStatus::Recently(_) => ("idle".into(), "Был(а) недавно".into()),
+        tl::enums::UserStatus::Offline(off) => {
+            let (time_str, _, _) = format_timestamp(off.was_online as i64);
+            ("offline".into(), format!("Был(а) {time_str}"))
+        }
+        tl::enums::UserStatus::LastWeek(_) => ("offline".into(), "Был(а) на этой неделе".into()),
+        tl::enums::UserStatus::LastMonth(_) => ("offline".into(), "Был(а) в этом месяце".into()),
+        tl::enums::UserStatus::Empty => ("offline".into(), "Не в сети".into()),
+    }
+}
+
+fn media_label(media: &Media) -> &'static str {
+    match media {
+        Media::Photo(_) => "📷 Фото",
+        Media::Sticker(_) => "✨ Стикер",
+        Media::Document(doc) => {
+            let mime = doc.mime_type().unwrap_or("");
+            if mime.starts_with("audio/ogg") || mime.starts_with("audio/") {
+                "🎤 Голосовое / аудио"
+            } else if mime.starts_with("video/") {
+                "🎬 Видео"
+            } else if mime.starts_with("image/") {
+                "🖼 Изображение"
+            } else {
+                "📎 Файл"
+            }
+        }
+        Media::Contact(_) => "👤 Контакт",
+        Media::Poll(_) => "📊 Опрос",
+        Media::Geo(_) | Media::GeoLive(_) | Media::Venue(_) => "📍 Геолокация",
+        _ => "📎 Медиа",
+    }
+}
+
+fn build_cached_media(media: Media) -> Option<CachedMediaRef> {
+    match &media {
+        Media::Photo(p) => Some(CachedMediaRef {
+            kind: "photo".into(),
+            mime: "image/jpeg".into(),
+            file_name: format!("photo_{}.jpg", p.id()),
+            media,
+        }),
+        Media::Sticker(st) => {
+            let mime = st
+                .document
+                .mime_type()
+                .unwrap_or("image/webp")
+                .to_string();
+            let kind = if mime.starts_with("image/") {
+                "sticker"
+            } else {
+                "document"
+            };
+            Some(CachedMediaRef {
+                kind: kind.into(),
+                mime,
+                file_name: format!("sticker_{}.webp", st.document.id()),
+                media,
+            })
+        }
+        Media::Document(doc) => {
+            let mime = doc
+                .mime_type()
+                .unwrap_or("application/octet-stream")
+                .to_string();
+            let name = doc
+                .name()
+                .filter(|n| !n.is_empty())
+                .map(|s| s.to_string())
+                .unwrap_or_else(|| format!("file_{}", doc.id()));
+            let kind = if mime.starts_with("audio/") {
+                "voice"
+            } else if mime.starts_with("image/") {
+                "photo"
+            } else if mime.starts_with("video/") {
+                "video"
+            } else {
+                "document"
+            };
+            Some(CachedMediaRef {
+                kind: kind.into(),
+                mime,
+                file_name: name,
+                media,
+            })
+        }
+        _ => None,
+    }
+}
+
+fn ext_for_mime(mime: &str, kind: &str) -> &'static str {
+    if mime.contains("jpeg") || kind == "photo" {
+        "jpg"
+    } else if mime.contains("png") {
+        "png"
+    } else if mime.contains("webp") || kind == "sticker" {
+        "webp"
+    } else if mime.contains("gif") {
+        "gif"
+    } else if mime.contains("ogg") || kind == "voice" {
+        "ogg"
+    } else if mime.contains("mpeg") || mime.contains("mp3") {
+        "mp3"
+    } else if mime.contains("mp4") || kind == "video" {
+        "mp4"
+    } else {
+        "bin"
+    }
+}
+
 fn tg_message_to_dto(msg: &TgMessage, chat_id: i64) -> MessageDto {
     let ts = msg.date().as_second();
     let (time, short_time, date) = format_timestamp(ts);
@@ -682,6 +1096,59 @@ fn tg_message_to_dto(msg: &TgMessage, chat_id: i64) -> MessageDto {
             peer.name().unwrap_or("Unknown").to_string(),
         ),
         None => (chat_id, "Channel".to_string()),
+    };
+
+    let (media_kind, media_name, media_mime, media_size, media_duration) = match msg.media() {
+        Some(Media::Photo(p)) => (
+            Some("photo".into()),
+            Some(format!("photo_{}.jpg", p.id())),
+            Some("image/jpeg".into()),
+            p.size().map(|s| s as u64),
+            None,
+        ),
+        Some(Media::Sticker(st)) => {
+            let mime = st.document.mime_type().unwrap_or("image/webp").to_string();
+            let kind = if mime.starts_with("image/") {
+                "sticker"
+            } else {
+                "document"
+            };
+            (
+                Some(kind.into()),
+                Some(format!("{} Стикер", st.emoji())),
+                Some(mime),
+                st.document.size().map(|s| s as u64),
+                None,
+            )
+        }
+        Some(Media::Document(doc)) => {
+            let mime = doc
+                .mime_type()
+                .unwrap_or("application/octet-stream")
+                .to_string();
+            let name = doc
+                .name()
+                .filter(|n| !n.is_empty())
+                .map(|s| s.to_string())
+                .unwrap_or_else(|| format!("file_{}", doc.id()));
+            let kind = if mime.starts_with("audio/") {
+                "voice"
+            } else if mime.starts_with("image/") {
+                "photo"
+            } else if mime.starts_with("video/") {
+                "video"
+            } else {
+                "document"
+            };
+            (
+                Some(kind.into()),
+                Some(name),
+                Some(mime),
+                doc.size().map(|s| s as u64),
+                doc.duration().map(|d| d.round() as i32),
+            )
+        }
+        _ => (None, None, None, None, None),
     };
 
     MessageDto {
@@ -698,6 +1165,11 @@ fn tg_message_to_dto(msg: &TgMessage, chat_id: i64) -> MessageDto {
         date,
         text: msg.text().to_string(),
         reply_to_id: msg.reply_to_message_id(),
+        media_kind,
+        media_name,
+        media_mime,
+        media_size,
+        media_duration,
         edited: msg.edit_date().is_some(),
         edit_history: Vec::new(),
         deleted: false,

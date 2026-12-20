@@ -69,6 +69,9 @@ pub struct ChatSummary {
     pub handle: String,
     pub initials: String,
     pub color: String,
+    pub status: String,      // "online" | "idle" | "offline" | ""
+    pub status_text: String, // e.g. "В сети", "Был(а) недавно", "Был(а) 14:20"
+    pub has_photo: bool,
     pub unread: i32,
     pub last_message: String,
     pub last_time: String,
@@ -97,11 +100,25 @@ pub struct MessageDto {
     pub date: String,
     pub text: String,
     pub reply_to_id: Option<i32>,
+    pub media_kind: Option<String>, // "photo" | "sticker" | "voice" | "video" | "document"
+    pub media_name: Option<String>,
+    pub media_mime: Option<String>,
+    pub media_size: Option<u64>,
+    pub media_duration: Option<i32>,
     pub edited: bool,
     pub edit_history: Vec<EditEntry>,
     pub deleted: bool,
     pub deleted_at: Option<String>,
     pub deleted_by: Option<String>, // "me" | "other"
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MediaPayload {
+    pub data_url: String,
+    pub mime: String,
+    pub file_name: String,
+    pub kind: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

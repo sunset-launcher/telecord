@@ -1,7 +1,41 @@
 import { Icons, renderAvatarSVG } from './icons.js';
 import { state, backend, saveSettings, applyVisualSettings } from './state.js';
-import { isTauriRuntime, invoke, listenTelecordEvents, mapRustChat, mapRustMessage } from './tauriBridge.js';
+import {
+  isTauriRuntime,
+  invoke,
+  listenTelecordEvents,
+  mapRustChat,
+  mapRustMessage,
+  requestAvatar,
+  requestMedia,
+} from './tauriBridge.js';
 import { LANGUAGES, createTranslator } from './i18n.js';
+
+let refreshTimer = null;
+function scheduleUiRefresh() {
+  if (refreshTimer) return;
+  refreshTimer = setTimeout(() => {
+    refreshTimer = null;
+    renderSidebar();
+    renderMessages();
+    renderRightPanel();
+  }, 120);
+}
+
+function getAvatarForPeer(tgId) {
+  if (!tgId) return null;
+  if (!(tgId in state.avatars) && isTauriRuntime()) {
+    requestAvatar(tgId, () => scheduleUiRefresh());
+  }
+  return state.avatars[tgId] || null;
+}
+
+function formatBytes(bytes) {
+  if (!bytes) return '';
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
 
 const t = createTranslator(() => state.settings.lang || 'en');
 let authState = { step: 'disconnected', method: 'qr', phone: '', hint: '', qrSvg: '', error: '', busy: false };
@@ -10,19 +44,23 @@ let qrPollTimer = null;
 const EMOJIS = ['😂', '🔥', '❤️', '👀', '🦀', '⚡', '💀', '👍', '👎', '🤔', '🎉', '🚀', '😎', '🙏', '✅', '❌', '🤡', '💯', '👾', '👻', '✨'];
 const HOVER_FACES = ['😀', '😎', '🥳', '🤩', '😂', '😈', '👻', '🔥', '🦀', '👾', '🫠', '🫡', '😏', '🤯'];
 
-// Smooth 60fps rAF Voice Player (ZERO DOM re-renders while playing!)
+// Smooth 60fps Voice Player (real <audio> for Telegram .ogg voice notes + rAF demo fallback!)
 const voicePlayer = {
   msgId: null,
-  progress: 0, // 0..1
+  progress: 0,
   durationSec: 24,
   rafId: null,
   lastTs: 0,
+  audio: null,
 };
 
 function stopVoiceLoop() {
   if (voicePlayer.rafId) {
     cancelAnimationFrame(voicePlayer.rafId);
     voicePlayer.rafId = null;
+  }
+  if (voicePlayer.audio) {
+    voicePlayer.audio.pause();
   }
 }
 
@@ -43,26 +81,64 @@ function updateVoiceDOM(msgId) {
   }
 }
 
-function toggleVoicePlayback(msgId) {
-  // Pause current if same
+async function toggleVoicePlayback(msgId) {
   if (voicePlayer.msgId === msgId && voicePlayer.rafId !== null) {
     stopVoiceLoop();
     updateVoiceDOM(msgId);
     return;
   }
-  // Stop previous message if different
   const prevId = voicePlayer.msgId;
   stopVoiceLoop();
+  if (voicePlayer.audio) {
+    voicePlayer.audio = null;
+  }
   if (prevId && prevId !== msgId) {
     voicePlayer.msgId = null;
     voicePlayer.progress = 0;
     updateVoiceDOM(prevId);
   }
 
+  const chat = getActiveChat();
+  const msg = (state.messagesByChat[chat.id] || []).find(m => m.id === msgId);
   voicePlayer.msgId = msgId;
+  voicePlayer.durationSec = msg?.voice?.durationSec || 24;
   if (voicePlayer.progress >= 1) voicePlayer.progress = 0;
-  voicePlayer.lastTs = performance.now();
 
+  // If real Telegram voice message in Tauri, download & play actual audio!
+  if (isTauriRuntime() && msg?.tgChatId && msg?.tgMsgId) {
+    const payload = await requestMedia(msg.tgChatId, msg.tgMsgId);
+    if (payload?.dataUrl) {
+      const audio = new Audio(payload.dataUrl);
+      voicePlayer.audio = audio;
+      audio.addEventListener('loadedmetadata', () => {
+        if (audio.duration && isFinite(audio.duration)) {
+          voicePlayer.durationSec = Math.max(1, Math.round(audio.duration));
+        }
+      });
+      audio.play().catch((err) => toast(`Audio error: ${err}`));
+      const tickAudio = () => {
+        if (!voicePlayer.audio || voicePlayer.audio.paused || voicePlayer.audio.ended) {
+          stopVoiceLoop();
+          if (voicePlayer.audio?.ended) {
+            voicePlayer.progress = 0;
+            voicePlayer.msgId = null;
+          }
+          updateVoiceDOM(msgId);
+          return;
+        }
+        const total = voicePlayer.audio.duration || voicePlayer.durationSec;
+        voicePlayer.progress = total ? Math.min(1, voicePlayer.audio.currentTime / total) : 0;
+        updateVoiceDOM(msgId);
+        voicePlayer.rafId = requestAnimationFrame(tickAudio);
+      };
+      voicePlayer.rafId = requestAnimationFrame(tickAudio);
+      updateVoiceDOM(msgId);
+      return;
+    }
+  }
+
+  // Fallback rAF simulation (browser preview mode)
+  voicePlayer.lastTs = performance.now();
   const tick = (now) => {
     const dt = (now - voicePlayer.lastTs) / 1000;
     voicePlayer.lastTs = now;
@@ -77,7 +153,6 @@ function toggleVoicePlayback(msgId) {
     }
     voicePlayer.rafId = requestAnimationFrame(tick);
   };
-
   voicePlayer.rafId = requestAnimationFrame(tick);
   updateVoiceDOM(msgId);
 }
@@ -86,6 +161,9 @@ function scrubVoice(msgId, ratio) {
   const clamped = Math.max(0, Math.min(1, ratio));
   voicePlayer.msgId = msgId;
   voicePlayer.progress = clamped;
+  if (voicePlayer.audio && voicePlayer.audio.duration) {
+    voicePlayer.audio.currentTime = clamped * voicePlayer.audio.duration;
+  }
   updateVoiceDOM(msgId);
 }
 
@@ -273,11 +351,13 @@ function renderSidebar({ animate = false } = {}) {
 
 function renderSidebarRow(chat, idx = 0) {
   const active = state.activeChatId === chat.id;
+  const chatAvatarUrl = chat.tgId ? getAvatarForPeer(chat.tgId) : null;
+
   if (chat.type === 'dm' || chat.type === 'saved') {
     const u = getUser(chat.userId);
     const av = chat.type === 'saved'
       ? renderAvatarSVG({ initials: '★', color: '#5865f2', size: 32 })
-      : renderAvatarSVG({ initials: u.initials, color: u.color, status: u.status, size: 32 });
+      : renderAvatarSVG({ initials: u.initials, color: u.color, status: u.status, size: 32, avatarUrl: chatAvatarUrl });
     return `
       <div class="dc-dm-row ${active ? 'active' : ''} ${chat.unread > 0 ? 'unread' : ''}" style="--i:${idx}" data-chat-id="${chat.id}">
         <div class="dc-avatar-box">${av}</div>
@@ -290,10 +370,12 @@ function renderSidebarRow(chat, idx = 0) {
     `;
   }
 
-  const icon = chat.type === 'channel' ? Icons.announce : Icons.hash;
+  const icon = chatAvatarUrl
+    ? `<span class="dc-ch-avatar">${renderAvatarSVG({ initials: chat.initials || '#', color: chat.color || '#5865f2', size: 22, avatarUrl: chatAvatarUrl })}</span>`
+    : `<span class="dc-ch-icon">${chat.type === 'channel' ? Icons.announce : Icons.hash}</span>`;
   return `
     <div class="dc-ch-row ${active ? 'active' : ''} ${chat.unread > 0 && !chat.muted ? 'unread' : ''} ${chat.muted ? 'muted' : ''}" style="--i:${idx}" data-chat-id="${chat.id}">
-      <span class="dc-ch-icon">${icon}</span>
+      ${icon}
       <span class="dc-ch-name">${esc(chat.name)}</span>
       ${chat.unread > 0 && !chat.muted ? `<span class="dc-mention-badge">${chat.unread}</span>` : ''}
     </div>
@@ -305,11 +387,13 @@ function renderDock({ animateGhost = false } = {}) {
   const ghost = state.settings.ghostMode;
   dock.classList.toggle('ghost-glow', ghost);
   const muted = state.settings.mutedApp;
+  const myAvUrl = state.user.tgId ? getAvatarForPeer(state.user.tgId) : null;
   const av = renderAvatarSVG({
     initials: state.user.initials,
     color: state.user.color,
     status: ghost ? 'ghost' : state.user.status,
     size: 32,
+    avatarUrl: myAvUrl,
   });
 
   dock.innerHTML = `
@@ -407,9 +491,12 @@ function renderMessages({ scrollToBottom = false, animateFeed = false } = {}) {
     ? `<span class="dc-dots"><span></span><span></span><span></span></span><span>${esc(t('typing', { name: chat.typing }))}</span>`
     : '';
 
+  const chatAvUrl = chat.tgId ? getAvatarForPeer(chat.tgId) : null;
   const welcomeIcon = chat.type === 'dm'
-    ? `<div class="dc-welcome-avatar">${renderAvatarSVG({ initials: getUser(chat.userId).initials, color: getUser(chat.userId).color, size: 80 })}</div>`
-    : `<div class="dc-welcome-icon">${chat.type === 'channel' ? Icons.announce : chat.type === 'saved' ? Icons.bookmark : Icons.hash}</div>`;
+    ? `<div class="dc-welcome-avatar">${renderAvatarSVG({ initials: getUser(chat.userId).initials, color: getUser(chat.userId).color, size: 80, avatarUrl: chatAvUrl })}</div>`
+    : chatAvUrl
+      ? `<div class="dc-welcome-avatar">${renderAvatarSVG({ initials: chat.initials || '#', color: chat.color || '#5865f2', size: 80, avatarUrl: chatAvUrl })}</div>`
+      : `<div class="dc-welcome-icon">${chat.type === 'channel' ? Icons.announce : chat.type === 'saved' ? Icons.bookmark : Icons.hash}</div>`;
 
   let html = `
     <div class="dc-welcome">
@@ -476,8 +563,9 @@ function renderMessageRow(m, isStart) {
     `;
   }
 
+  const authorAvUrl = author.tgId ? getAvatarForPeer(author.tgId) : (m.tgAuthorId ? getAvatarForPeer(m.tgAuthorId) : null);
   const avatarHtml = isStart
-    ? `<div class="dc-msg-avatar" data-user-popout="${author.id}">${renderAvatarSVG({ initials: author.initials, color: author.color, size: 40 })}</div>`
+    ? `<div class="dc-msg-avatar" data-user-popout="${author.id}">${renderAvatarSVG({ initials: author.initials, color: author.color, size: 40, avatarUrl: authorAvUrl })}</div>`
     : `<span class="dc-msg-mini-time">${esc(m.shortTime)}</span>`;
 
   const headHtml = isStart ? `
@@ -505,6 +593,45 @@ function renderMessageRow(m, isStart) {
       <pre><code>${esc(m.codeBlock.code)}</code></pre>
     </div>
   ` : '';
+
+  let realMediaHtml = '';
+  if (m.mediaKind && m.tgChatId && m.tgMsgId) {
+    const mKey = `${m.tgChatId}:${m.tgMsgId}`;
+    const cached = state.mediaCache[mKey];
+
+    if (m.mediaKind === 'photo' || m.mediaKind === 'sticker') {
+      if (!cached && isTauriRuntime()) {
+        requestMedia(m.tgChatId, m.tgMsgId, () => scheduleUiRefresh());
+      }
+      if (cached && cached !== 'loading' && cached !== 'error' && cached.dataUrl) {
+        if (m.mediaKind === 'sticker') {
+          realMediaHtml = `<img class="dc-real-sticker" src="${cached.dataUrl}" alt="${esc(m.mediaName || 'Sticker')}" />`;
+        } else {
+          realMediaHtml = `
+            <div class="dc-real-photo-wrap" data-real-lightbox="${mKey}">
+              <img class="dc-real-photo" src="${cached.dataUrl}" alt="${esc(m.mediaName || 'Photo')}" />
+            </div>
+          `;
+        }
+      } else {
+        realMediaHtml = `<button type="button" class="dc-media-placeholder" data-load-media="${m.tgChatId}:${m.tgMsgId}">${cached === 'loading' ? '⏳ Загрузка фото...' : '📷 Загрузить фото'}</button>`;
+      }
+    } else if (m.mediaKind === 'video' || m.mediaKind === 'document') {
+      const sizeStr = formatBytes(m.mediaSize);
+      if (cached && cached !== 'loading' && cached !== 'error' && cached.dataUrl && m.mediaKind === 'video') {
+        realMediaHtml = `<video controls style="margin-top:6px;max-width:420px;max-height:320px;border-radius:8px;display:block" src="${cached.dataUrl}"></video>`;
+      } else {
+        realMediaHtml = `
+          <div class="dc-file-card" data-load-media="${m.tgChatId}:${m.tgMsgId}">
+            <div style="min-width:0">
+              <div class="dc-file-name">${m.mediaKind === 'video' ? '🎬' : '📎'} ${esc(m.mediaName || 'Файл')}</div>
+              <div class="dc-file-meta">${cached === 'loading' ? 'Загрузка...' : `${sizeStr || 'Файл Telegram'} · нажмите для загрузки`}</div>
+            </div>
+          </div>
+        `;
+      }
+    }
+  }
 
   const imgHtml = m.mediaImage ? `
     <div class="dc-embed-img" data-lightbox="${m.id}">
@@ -570,6 +697,7 @@ function renderMessageRow(m, isStart) {
       ${headHtml}
       <div class="dc-msg-body">${formatText(m.text)}${editedTag}${deletedTag}</div>
       ${codeHtml}
+      ${realMediaHtml}
       ${imgHtml}
       ${voiceHtml}
       ${histHtml}
@@ -622,11 +750,12 @@ function renderRightPanel({ animate = false } = {}) {
 
   const u = chat.userId ? getUser(chat.userId) : null;
   if (u) {
+    const dmAvUrl = u.tgId ? getAvatarForPeer(u.tgId) : null;
     el.innerHTML = `
       <div class="dc-dm-profile">
         <div class="dc-dm-banner" style="background:linear-gradient(135deg, ${u.banner || u.color}, ${u.color})"></div>
         <div class="dc-dm-head-row">
-          <div class="dc-dm-avatar-wrap">${renderAvatarSVG({ initials: u.initials, color: u.color, status: u.status, size: 70 })}</div>
+          <div class="dc-dm-avatar-wrap">${renderAvatarSVG({ initials: u.initials, color: u.color, status: u.status, size: 70, avatarUrl: dmAvUrl })}</div>
           <div class="dc-popout-badges">
             <span>🦀</span><span>⚡</span>
           </div>
@@ -773,14 +902,15 @@ function openUserPopout(userId, anchorEl) {
   const pop = document.getElementById('dc-user-popout');
   const note = state.userNotes[userId] || '';
 
+  const popAvUrl = u.tgId ? getAvatarForPeer(u.tgId) : null;
   pop.innerHTML = `
     <div class="dc-popout-banner" style="background:linear-gradient(135deg, ${u.banner || u.color}, ${u.color})">
       <div class="dc-popout-banner-actions">
-        <button class="dc-banner-pill-btn" data-copy-handle="${esc(u.handle)}" title="Скопировать ${esc(u.handle)}">${Icons.copy}</button>
+        <button class="dc-banner-pill-btn" data-copy-handle="${esc(u.handle)}" title="${esc(t('copy'))} ${esc(u.handle)}">${Icons.copy}</button>
       </div>
     </div>
     <div class="dc-popout-top-row">
-      <div class="dc-popout-av">${renderAvatarSVG({ initials: u.initials, color: u.color, status: u.status, size: 76 })}</div>
+      <div class="dc-popout-av">${renderAvatarSVG({ initials: u.initials, color: u.color, status: u.status, size: 76, avatarUrl: popAvUrl })}</div>
       ${u.activity
         ? `<div class="dc-status-bubble">${esc(u.activity)}</div>`
         : `<div class="dc-popout-badges"><span>🦀</span><span>⚡</span></div>`
@@ -1309,10 +1439,59 @@ function autoResizeInput() {
   el.style.overflowY = el.scrollHeight > maxH ? 'auto' : 'hidden';
 }
 
+function renderAttachPreview() {
+  const box = document.getElementById('dc-attach-preview');
+  if (!box) return;
+  const f = state.pendingFile;
+  if (!f) {
+    box.classList.add('hidden');
+    box.innerHTML = '';
+    return;
+  }
+  box.classList.remove('hidden');
+  box.innerHTML = `
+    <div style="display:flex;align-items:center;gap:10px;min-width:0">
+      ${f.previewUrl ? `<img class="dc-attach-thumb" src="${f.previewUrl}" alt="" />` : '<span style="font-size:22px">📎</span>'}
+      <div style="min-width:0">
+        <div style="font-size:13.5px;font-weight:600;color:var(--header-primary);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(f.name)}</div>
+        <div style="font-size:11.5px;color:var(--text-muted)">${formatBytes(f.size)} · ${f.isPhoto ? 'Фото' : 'Файл'}</div>
+      </div>
+    </div>
+    <button type="button" id="btn-clear-attach" class="dc-icon-btn" style="width:28px;height:28px" title="${esc(t('cancel'))}">${Icons.close}</button>
+  `;
+}
+
+function stageFile(file) {
+  if (!file) return;
+  if (file.size > 20 * 1024 * 1024) {
+    toast('Файл слишком большой (>20 MB)');
+    return;
+  }
+  const reader = new FileReader();
+  reader.onload = () => {
+    const dataUrl = String(reader.result || '');
+    const commaIdx = dataUrl.indexOf(',');
+    const base64 = commaIdx >= 0 ? dataUrl.slice(commaIdx + 1) : dataUrl;
+    const isPhoto = file.type.startsWith('image/') && !file.type.includes('svg');
+    state.pendingFile = {
+      name: file.name || 'image.png',
+      base64,
+      mime: file.type || 'application/octet-stream',
+      size: file.size,
+      isPhoto,
+      previewUrl: isPhoto ? dataUrl : null,
+    };
+    renderAttachPreview();
+    document.getElementById('dc-input')?.focus();
+  };
+  reader.readAsDataURL(file);
+}
+
 async function sendCurrentMessage() {
   const inp = document.getElementById('dc-input');
   const text = inp.value.trim();
-  if (!text) return;
+  const staged = state.pendingFile;
+  if (!text && !staged) return;
   const chat = getActiveChat();
   const editing = state.editingMsg;
   const replyTo = state.replyToMsg;
@@ -1320,8 +1499,10 @@ async function sendCurrentMessage() {
 
   state.editingMsg = null;
   state.replyToMsg = null;
+  state.pendingFile = null;
   inp.value = '';
   autoResizeInput();
+  renderAttachPreview();
 
   const shell = document.querySelector('.dc-input-shell');
   if (shell) {
@@ -1332,7 +1513,22 @@ async function sendCurrentMessage() {
 
   if (isTauriRuntime() && chat?.tgId) {
     try {
-      if (editing && editing.tgMsgId) {
+      if (staged) {
+        toast(`Отправка ${staged.name}...`);
+        const sent = await invoke('send_file', {
+          chatId: chat.tgId,
+          fileName: staged.name,
+          bytesBase64: staged.base64,
+          caption: text,
+          isPhoto: staged.isPhoto,
+          replyTo: replyTo?.tgMsgId || null,
+          silent,
+        });
+        if (!state.messagesByChat[chat.id]) state.messagesByChat[chat.id] = [];
+        const mapped = mapRustMessage(sent);
+        state.lastSentMsgId = mapped.id;
+        state.messagesByChat[chat.id].push(mapped);
+      } else if (editing && editing.tgMsgId) {
         const updated = await invoke('edit_message', {
           chatId: chat.tgId,
           msgId: editing.tgMsgId,
@@ -1363,7 +1559,7 @@ async function sendCurrentMessage() {
     if (editing) {
       backend.editMessage(chat.id, editing.id, text);
     } else {
-      backend.sendMessage(chat.id, text, { replyTo, silent });
+      backend.sendMessage(chat.id, text || `📎 ${staged.name}`, { replyTo, silent });
     }
   }
 
@@ -1373,6 +1569,35 @@ async function sendCurrentMessage() {
 
 function bindEvents() {
   document.getElementById('dc-form').addEventListener('submit', (e) => e.preventDefault());
+
+  document.getElementById('dc-file-input')?.addEventListener('change', (e) => {
+    const file = e.target.files?.[0];
+    if (file) stageFile(file);
+  });
+
+  // Paste screenshot / image directly with Ctrl+V
+  document.addEventListener('paste', (e) => {
+    const items = e.clipboardData?.items;
+    if (!items) return;
+    for (const item of items) {
+      if (item.kind === 'file') {
+        const file = item.getAsFile();
+        if (file) {
+          stageFile(file);
+          break;
+        }
+      }
+    }
+  });
+
+  // Drag & Drop files right onto the chat window
+  const chatEl = document.getElementById('dc-chat');
+  chatEl?.addEventListener('dragover', (e) => e.preventDefault());
+  chatEl?.addEventListener('drop', (e) => {
+    e.preventDefault();
+    const file = e.dataTransfer?.files?.[0];
+    if (file) stageFile(file);
+  });
 
   document.addEventListener('click', (e) => {
     const ctx = document.getElementById('dc-ctx-menu');
@@ -1606,6 +1831,42 @@ function bindEvents() {
       return;
     }
 
+    const realLb = e.target.closest('[data-real-lightbox]');
+    if (realLb) {
+      const payload = state.mediaCache[realLb.dataset.realLightbox];
+      if (payload?.dataUrl) {
+        document.getElementById('dc-lightbox').innerHTML = `
+          <img src="${payload.dataUrl}" alt="${esc(payload.fileName || '')}" style="display:block;max-width:88vw;max-height:82vh;object-fit:contain" />
+        `;
+        document.getElementById('dc-lightbox-backdrop').classList.remove('hidden');
+      }
+      return;
+    }
+
+    const loadMediaBtn = e.target.closest('[data-load-media]');
+    if (loadMediaBtn) {
+      const [cidStr, midStr] = loadMediaBtn.dataset.loadMedia.split(':');
+      const cid = Number(cidStr);
+      const mid = Number(midStr);
+      requestMedia(cid, mid, (key, payload) => {
+        scheduleUiRefresh();
+        if (payload?.kind === 'document' && payload?.dataUrl) {
+          const a = document.createElement('a');
+          a.href = payload.dataUrl;
+          a.download = payload.fileName || 'file';
+          a.click();
+        }
+      });
+      renderMessages();
+      return;
+    }
+
+    if (e.target.closest('#btn-clear-attach')) {
+      state.pendingFile = null;
+      renderAttachPreview();
+      return;
+    }
+
     const lbTrigger = e.target.closest('[data-lightbox]');
     if (lbTrigger) {
       const msg = (state.messagesByChat[state.activeChatId] || []).find(m => m.id === lbTrigger.dataset.lightbox);
@@ -1656,7 +1917,11 @@ function bindEvents() {
       return;
     }
     if (e.target.closest('#btn-attach')) {
-      toast('Выбор файлов подключится через Tauri Dialog');
+      const fInput = document.getElementById('dc-file-input');
+      if (fInput) {
+        fInput.value = '';
+        fInput.click();
+      }
       return;
     }
 
@@ -2068,15 +2333,27 @@ async function handleAuthSubmit() {
 async function applyAuthStatus(status) {
   if (!status) return;
   if (status.state === 'authorized') {
+    const initials = (status.name || 'ME')
+      .split(/\s+/)
+      .map(w => w[0])
+      .join('')
+      .slice(0, 2)
+      .toUpperCase() || 'ME';
     state.user = {
       ...state.user,
+      id: 'me',
+      tgId: status.userId || null,
       name: status.name,
       handle: status.handle,
-      initials: status.name.slice(0, 2).toUpperCase(),
+      initials,
     };
+    state.users.me = state.user;
+    if (status.userId) {
+      requestAvatar(status.userId, () => renderDock());
+    }
     closeAuthModal();
     await loadRealChats();
-    toast(`Подключено к Telegram как ${status.name}`);
+    toast(`Telegram: ${status.name}`);
   } else {
     authState.step = status.state;
     if (status.hint) authState.hint = status.hint;

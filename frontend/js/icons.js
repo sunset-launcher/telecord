@@ -35,9 +35,9 @@ export const Icons = {
 let maskSeq = 0;
 
 /**
- * Renders an exact Discord SVG Avatar with crisp bottom-right status cutout mask!
+ * Renders an exact Discord SVG Avatar (real photo OR initials fallback) with crisp bottom-right status cutout mask!
  */
-export function renderAvatarSVG({ initials, color, status = null, size = 32 }) {
+export function renderAvatarSVG({ initials, color, status = null, size = 32, avatarUrl = null }) {
   const id = `dc-av-mask-${++maskSeq}`;
   const hasStatus = Boolean(status);
   const statusColor =
@@ -80,6 +80,12 @@ export function renderAvatarSVG({ initials, color, status = null, size = 32 }) {
     }
   }
 
+  const innerContent = avatarUrl
+    ? `<circle cx="${r}" cy="${r}" r="${r}" fill="${color}" />
+       <image href="${avatarUrl}" x="0" y="0" width="${size}" height="${size}" preserveAspectRatio="xMidYMid slice" />`
+    : `<circle cx="${r}" cy="${r}" r="${r}" fill="${color}" />
+       <text x="50%" y="52%" text-anchor="middle" dominant-baseline="central" fill="#ffffff" font-family="Inter, sans-serif" font-weight="700" font-size="${fontSize}">${initials}</text>`;
+
   return `
     <svg class="dc-avatar-svg" viewBox="0 0 ${size} ${size}" width="${size}" height="${size}">
       <defs>
@@ -89,8 +95,7 @@ export function renderAvatarSVG({ initials, color, status = null, size = 32 }) {
         </mask>
       </defs>
       <g mask="url(#${id})">
-        <circle cx="${r}" cy="${r}" r="${r}" fill="${color}" />
-        <text x="50%" y="52%" text-anchor="middle" dominant-baseline="central" fill="#ffffff" font-family="Inter, sans-serif" font-weight="700" font-size="${fontSize}">${initials}</text>
+        ${innerContent}
       </g>
       ${statusShape}
     </svg>

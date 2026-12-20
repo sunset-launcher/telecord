@@ -2,7 +2,9 @@ use std::sync::Arc;
 
 use tauri::{Emitter, Manager, State};
 use telecord_core::TelecordEngine;
-use telecord_core::models::{AppConfig, AuthStatus, ChatSummary, MessageDto, QrLoginResult};
+use telecord_core::models::{
+    AppConfig, AuthStatus, ChatSummary, MediaPayload, MessageDto, QrLoginResult,
+};
 
 struct AppState {
     engine: Arc<TelecordEngine>,
@@ -91,6 +93,54 @@ async fn get_messages(
     state
         .engine
         .get_messages(chat_id, limit.unwrap_or(80))
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn get_avatar(state: State<'_, AppState>, peer_id: i64) -> Result<Option<String>, String> {
+    state
+        .engine
+        .get_avatar(peer_id)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn get_media(
+    state: State<'_, AppState>,
+    chat_id: i64,
+    msg_id: i32,
+) -> Result<Option<MediaPayload>, String> {
+    state
+        .engine
+        .get_media(chat_id, msg_id)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn send_file(
+    state: State<'_, AppState>,
+    chat_id: i64,
+    file_name: String,
+    bytes_base64: String,
+    caption: String,
+    is_photo: bool,
+    reply_to: Option<i32>,
+    silent: Option<bool>,
+) -> Result<MessageDto, String> {
+    state
+        .engine
+        .send_file(
+            chat_id,
+            file_name,
+            bytes_base64,
+            caption,
+            is_photo,
+            reply_to,
+            silent.unwrap_or(false),
+        )
         .await
         .map_err(|e| e.to_string())
 }
@@ -199,6 +249,9 @@ pub fn run() {
             save_config,
             get_chats,
             get_messages,
+            get_avatar,
+            get_media,
+            send_file,
             send_message,
             edit_message,
             delete_message,
