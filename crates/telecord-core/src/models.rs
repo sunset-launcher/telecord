@@ -122,6 +122,23 @@ pub struct MediaPayload {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StickerSetDto {
+    pub id: String,
+    pub access_hash: String,
+    pub title: String,
+    pub count: i32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PickerDocDto {
+    pub id: String,
+    pub mime: String,
+    pub kind: String, // "gif" | "sticker" | "video-sticker"
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum TelecordEvent {
     NewMessage {

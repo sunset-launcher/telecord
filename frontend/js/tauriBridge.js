@@ -56,6 +56,42 @@ export async function requestAvatar(peerId, onLoaded) {
 
 const pendingMediaFetches = new Set();
 
+export function clearNullAvatars(peerIds) {
+  for (const pid of peerIds) {
+    if (pid && state.avatars[pid] === null) {
+      delete state.avatars[pid];
+    }
+  }
+}
+
+const pendingPickerFetches = new Set();
+export const pickerPreviewCache = {};
+
+export async function requestPickerPreview(docId, onLoaded) {
+  if (!isTauriRuntime() || !docId) return null;
+  if (pickerPreviewCache[docId] && pickerPreviewCache[docId] !== 'loading') {
+    return pickerPreviewCache[docId];
+  }
+  if (pendingPickerFetches.has(docId)) return null;
+  pendingPickerFetches.add(docId);
+  pickerPreviewCache[docId] = 'loading';
+  try {
+    const payload = await invoke('get_picker_preview', { docId: String(docId) });
+    if (payload?.dataUrl) {
+      payload.blobUrl = dataUrlToBlobUrl(payload.dataUrl, payload.mime);
+      delete payload.dataUrl;
+    }
+    pickerPreviewCache[docId] = payload || 'error';
+    if (payload && onLoaded) onLoaded(docId, payload);
+    return payload;
+  } catch {
+    pickerPreviewCache[docId] = 'error';
+    return null;
+  } finally {
+    pendingPickerFetches.delete(docId);
+  }
+}
+
 export async function requestMedia(tgChatId, tgMsgId, onLoaded) {
   if (!isTauriRuntime() || !tgChatId || !tgMsgId) return null;
   const key = `${tgChatId}:${tgMsgId}`;

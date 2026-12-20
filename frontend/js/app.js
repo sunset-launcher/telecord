@@ -8,6 +8,9 @@ import {
   mapRustMessage,
   requestAvatar,
   requestMedia,
+  clearNullAvatars,
+  pickerPreviewCache,
+  requestPickerPreview,
 } from './tauriBridge.js';
 import { LANGUAGES, createTranslator } from './i18n.js';
 
@@ -966,6 +969,14 @@ function openContextMenu(e, msg) {
     { label: msg.pinned ? t('unpinMsg') : t('pinMsg'), icon: Icons.pin, fn: () => { backend.togglePin(msg.chatId, msg.id); toast(msg.pinned ? t('pinnedToast') : t('unpinnedToast')); } },
   ];
 
+  if (msg.mediaKind && msg.tgChatId && msg.tgMsgId) {
+    actions.push({
+      label: 'Скачать в Downloads',
+      icon: Icons.download,
+      fn: () => downloadMediaToDisk(msg.tgChatId, msg.tgMsgId),
+    });
+  }
+
   if (msg.authorId === 'me' && !msg.deleted) {
     actions.push({
       label: t('editMsg'),
@@ -1362,7 +1373,10 @@ function selectChat(chatId, { serverChanged = false } = {}) {
   if (isTauriRuntime() && chat?.tgId) {
     invoke('get_messages', { chatId: chat.tgId, limit: 80 })
       .then((msgs) => {
-        state.messagesByChat[chat.id] = msgs.map(mapRustMessage);
+        const mapped = msgs.map(mapRustMessage);
+        // Clear any previously cached null avatars for senders in this chat so newly cached ChatPhotos load!
+        clearNullAvatars(mapped.map(m => m.tgAuthorId).filter(Boolean));
+        state.messagesByChat[chat.id] = mapped;
         if (state.activeChatId === chat.id) {
           renderMessages({ scrollToBottom: true });
         }
@@ -1428,9 +1442,190 @@ function syncStaticLocalizedText() {
 
 function initStatic() {
   document.getElementById('btn-attach').innerHTML = Icons.plusCircle;
-  const emojiBtn = document.getElementById('btn-emoji');
-  if (emojiBtn) emojiBtn.classList.add('hidden');
+  const gifBtn = document.getElementById('btn-gif-picker');
+  if (gifBtn) gifBtn.innerHTML = Icons.gif;
+  const stBtn = document.getElementById('btn-sticker-picker');
+  if (stBtn) stBtn.innerHTML = Icons.sticker;
   syncStaticLocalizedText();
+}
+
+// ---------- Media Download + GIF & Sticker Picker ----------
+async function downloadMediaToDisk(tgChatId, tgMsgId) {
+  if (!isTauriRuntime()) {
+    toast('Скачивание работает в сборке Tauri');
+    return;
+  }
+  try {
+    const savedPath = await invoke('save_media_to_downloads', { chatId: tgChatId, msgId: tgMsgId });
+    const shortName = savedPath.split('/').pop() || savedPath;
+    toast(`Сохранено в Downloads/${shortName}`);
+  } catch (err) {
+    toast(`Ошибка скачивания: ${err}`);
+  }
+}
+
+const mediaPicker = {
+  open: false,
+  tab: 'gifs', // 'gifs' | 'stickers'
+  gifs: null,
+  sets: null,
+  activeSetId: null,
+  stickersBySet: {},
+};
+
+let pickerRefreshTimer = null;
+function schedulePickerRefresh() {
+  if (!mediaPicker.open || pickerRefreshTimer) return;
+  pickerRefreshTimer = setTimeout(() => {
+    pickerRefreshTimer = null;
+    if (mediaPicker.open) renderMediaPicker();
+  }, 120);
+}
+
+async function openMediaPicker(tab) {
+  const el = document.getElementById('dc-media-picker');
+  if (mediaPicker.open && mediaPicker.tab === tab) {
+    closeMediaPicker();
+    return;
+  }
+  mediaPicker.open = true;
+  mediaPicker.tab = tab;
+  el.classList.remove('hidden');
+  renderMediaPicker();
+
+  if (!isTauriRuntime()) return;
+
+  try {
+    if (tab === 'gifs' && mediaPicker.gifs === null) {
+      mediaPicker.gifs = await invoke('get_saved_gifs');
+      renderMediaPicker();
+    } else if (tab === 'stickers' && mediaPicker.sets === null) {
+      mediaPicker.sets = await invoke('get_sticker_sets');
+      if (mediaPicker.sets.length > 0) {
+        const first = mediaPicker.sets[0];
+        mediaPicker.activeSetId = first.id;
+        renderMediaPicker();
+        mediaPicker.stickersBySet[first.id] = await invoke('get_sticker_set_items', {
+          setId: first.id,
+          accessHash: first.accessHash,
+        });
+      }
+      renderMediaPicker();
+    }
+  } catch (err) {
+    toast(`Picker error: ${err}`);
+  }
+}
+
+function closeMediaPicker() {
+  mediaPicker.open = false;
+  document.getElementById('dc-media-picker')?.classList.add('hidden');
+}
+
+async function selectStickerSet(setId, accessHash) {
+  mediaPicker.activeSetId = setId;
+  renderMediaPicker();
+  if (!mediaPicker.stickersBySet[setId] && isTauriRuntime()) {
+    try {
+      mediaPicker.stickersBySet[setId] = await invoke('get_sticker_set_items', { setId, accessHash });
+      renderMediaPicker();
+    } catch (err) {
+      toast(`Sticker set error: ${err}`);
+    }
+  }
+}
+
+function renderMediaPicker() {
+  const el = document.getElementById('dc-media-picker');
+  if (!el || !mediaPicker.open) return;
+
+  const tabsHtml = `
+    <div class="dc-mp-tabs">
+      <button type="button" class="dc-mp-tab ${mediaPicker.tab === 'gifs' ? 'active' : ''}" data-mp-tab="gifs">GIF</button>
+      <button type="button" class="dc-mp-tab ${mediaPicker.tab === 'stickers' ? 'active' : ''}" data-mp-tab="stickers">Стикеры</button>
+    </div>
+  `;
+
+  if (!isTauriRuntime()) {
+    el.innerHTML = `${tabsHtml}<div style="padding:36px 20px;text-align:center;color:var(--text-muted);font-size:13.5px">Ваши GIF и стикерпаки Telegram загружаются в десктопной сборке Tauri.</div>`;
+    return;
+  }
+
+  let setsHtml = '';
+  let items = null;
+
+  if (mediaPicker.tab === 'gifs') {
+    items = mediaPicker.gifs;
+  } else {
+    const sets = mediaPicker.sets;
+    if (sets && sets.length > 0) {
+      setsHtml = `
+        <div class="dc-mp-sets scroller">
+          ${sets.map(s => `
+            <button type="button" class="dc-mp-set-btn ${mediaPicker.activeSetId === s.id ? 'active' : ''}" data-mp-set="${s.id}" data-mp-hash="${s.accessHash}">
+              ${esc(s.title)}
+            </button>
+          `).join('')}
+        </div>
+      `;
+      items = mediaPicker.stickersBySet[mediaPicker.activeSetId] || null;
+    } else if (sets && sets.length === 0) {
+      items = [];
+    }
+  }
+
+  let bodyHtml = '';
+  if (items === null) {
+    bodyHtml = `<div style="padding:40px;text-align:center;color:var(--text-muted);font-size:13px">Загрузка...</div>`;
+  } else if (items.length === 0) {
+    bodyHtml = `<div style="padding:40px;text-align:center;color:var(--text-muted);font-size:13px">Пока пусто</div>`;
+  } else {
+    bodyHtml = `
+      <div class="dc-mp-grid scroller ${mediaPicker.tab === 'gifs' ? 'gifs' : ''}">
+        ${items.map(item => {
+          const cached = pickerPreviewCache[item.id];
+          if (!cached) {
+            requestPickerPreview(item.id, () => schedulePickerRefresh());
+          }
+          const url = cached && cached !== 'loading' && cached !== 'error' ? (cached.blobUrl || cached.dataUrl) : null;
+          let inner = `<span style="font-size:11px;color:var(--text-muted)">...</span>`;
+          if (url) {
+            if (item.kind === 'gif' || item.kind === 'video-sticker' || item.mime.startsWith('video/')) {
+              inner = `<video src="${url}" autoplay loop muted playsinline></video>`;
+            } else {
+              inner = `<img src="${url}" alt="" loading="lazy" />`;
+            }
+          }
+          return `<button type="button" class="dc-mp-cell" data-send-doc="${item.id}" title="Отправить">${inner}</button>`;
+        }).join('')}
+      </div>
+    `;
+  }
+
+  el.innerHTML = `${tabsHtml}${setsHtml}${bodyHtml}`;
+}
+
+async function sendPickerDocToActiveChat(docId) {
+  const chat = getActiveChat();
+  if (!isTauriRuntime() || !chat?.tgId) return;
+  closeMediaPicker();
+  try {
+    const sent = await invoke('send_picker_doc', {
+      chatId: chat.tgId,
+      docId: String(docId),
+      replyTo: state.replyToMsg?.tgMsgId || null,
+      silent: state.silentSend,
+    });
+    state.replyToMsg = null;
+    if (!state.messagesByChat[chat.id]) state.messagesByChat[chat.id] = [];
+    const mapped = mapRustMessage(sent);
+    state.lastSentMsgId = mapped.id;
+    state.messagesByChat[chat.id].push(mapped);
+    renderMessages({ scrollToBottom: true });
+    renderComposerBar();
+  } catch (err) {
+    toast(`Ошибка отправки: ${err}`);
+  }
 }
 
 function autoResizeInput() {
@@ -1625,9 +1820,9 @@ function bindEvents() {
       renderHeaderPopover();
     }
 
-    const ep = document.getElementById('dc-emoji-picker');
-    if (!ep.classList.contains('hidden') && !ep.contains(e.target) && !e.target.closest('#btn-emoji')) {
-      ep.classList.add('hidden');
+    const mp = document.getElementById('dc-media-picker');
+    if (mp && !mp.classList.contains('hidden') && !mp.contains(e.target) && !e.target.closest('#btn-gif-picker') && !e.target.closest('#btn-sticker-picker')) {
+      closeMediaPicker();
     }
 
     // Expandable Server Folder toggle (toggle class in-place so CSS slide plays smoothly!)
@@ -1842,14 +2037,54 @@ function bindEvents() {
 
     const realLb = e.target.closest('[data-real-lightbox]');
     if (realLb) {
-      const payload = state.mediaCache[realLb.dataset.realLightbox];
+      const key = realLb.dataset.realLightbox;
+      const [cidStr, midStr] = key.split(':');
+      const payload = state.mediaCache[key];
       const srcUrl = payload?.blobUrl || payload?.dataUrl;
       if (srcUrl) {
         document.getElementById('dc-lightbox').innerHTML = `
-          <img src="${srcUrl}" alt="${esc(payload.fileName || '')}" style="display:block;max-width:88vw;max-height:82vh;object-fit:contain" />
+          <img src="${srcUrl}" alt="${esc(payload.fileName || '')}" style="display:block;max-width:88vw;max-height:76vh;object-fit:contain" />
+          <div class="dc-lightbox-bar">
+            <span style="font-size:13px;color:var(--text-muted)">${esc(payload.fileName || 'photo.jpg')}</span>
+            <button type="button" class="dc-btn-primary" style="display:inline-flex;align-items:center;gap:6px;height:32px;padding:0 12px" data-dl-media="${cidStr}:${midStr}">
+              <span style="width:15px;height:15px;display:inline-flex">${Icons.download}</span>
+              <span>Скачать</span>
+            </button>
+          </div>
         `;
         document.getElementById('dc-lightbox-backdrop').classList.remove('hidden');
       }
+      return;
+    }
+
+    const dlBtn = e.target.closest('[data-dl-media]');
+    if (dlBtn) {
+      const [cidStr, midStr] = dlBtn.dataset.dlMedia.split(':');
+      downloadMediaToDisk(Number(cidStr), Number(midStr));
+      return;
+    }
+
+    if (e.target.closest('#btn-gif-picker')) {
+      openMediaPicker('gifs');
+      return;
+    }
+    if (e.target.closest('#btn-sticker-picker')) {
+      openMediaPicker('stickers');
+      return;
+    }
+    const mpTab = e.target.closest('[data-mp-tab]');
+    if (mpTab) {
+      openMediaPicker(mpTab.dataset.mpTab);
+      return;
+    }
+    const mpSet = e.target.closest('[data-mp-set]');
+    if (mpSet) {
+      selectStickerSet(mpSet.dataset.mpSet, mpSet.dataset.mpHash);
+      return;
+    }
+    const sendDocBtn = e.target.closest('[data-send-doc]');
+    if (sendDocBtn) {
+      sendPickerDocToActiveChat(sendDocBtn.dataset.sendDoc);
       return;
     }
 
@@ -2119,7 +2354,7 @@ function bindEvents() {
       document.getElementById('dc-lightbox-backdrop').classList.add('hidden');
       document.getElementById('dc-user-popout').classList.add('hidden');
       document.getElementById('dc-ctx-menu').classList.add('hidden');
-      document.getElementById('dc-emoji-picker').classList.add('hidden');
+      closeMediaPicker();
       state.activePopover = null;
       renderTopbar();
       renderHeader();
@@ -2383,8 +2618,9 @@ async function applyAuthStatus(status) {
 
 async function loadRealChats() {
   try {
-    const raw = await invoke('get_chats', { limit: 60 });
+    const raw = await invoke('get_chats', { limit: 150 });
     state.chats = raw.map(mapRustChat);
+    clearNullAvatars(state.chats.map(c => c.tgId).filter(Boolean));
     state.messagesByChat = {};
     state.activeServerId = 'srv-all';
     if (state.chats[0]) {

@@ -3,7 +3,8 @@ use std::sync::Arc;
 use tauri::{Emitter, Manager, State};
 use telecord_core::TelecordEngine;
 use telecord_core::models::{
-    AppConfig, AuthStatus, ChatSummary, MediaPayload, MessageDto, QrLoginResult,
+    AppConfig, AuthStatus, ChatSummary, MediaPayload, MessageDto, PickerDocDto, QrLoginResult,
+    StickerSetDto,
 };
 
 struct AppState {
@@ -115,6 +116,77 @@ async fn get_media(
     state
         .engine
         .get_media(chat_id, msg_id)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn save_media_to_downloads(
+    state: State<'_, AppState>,
+    chat_id: i64,
+    msg_id: i32,
+) -> Result<String, String> {
+    state
+        .engine
+        .save_media_to_downloads(chat_id, msg_id)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn get_saved_gifs(state: State<'_, AppState>) -> Result<Vec<PickerDocDto>, String> {
+    state.engine.get_saved_gifs().await.map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn get_sticker_sets(state: State<'_, AppState>) -> Result<Vec<StickerSetDto>, String> {
+    state
+        .engine
+        .get_sticker_sets()
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn get_sticker_set_items(
+    state: State<'_, AppState>,
+    set_id: String,
+    access_hash: String,
+) -> Result<Vec<PickerDocDto>, String> {
+    let sid = set_id.parse::<i64>().map_err(|e| e.to_string())?;
+    let ah = access_hash.parse::<i64>().map_err(|e| e.to_string())?;
+    state
+        .engine
+        .get_sticker_set_items(sid, ah)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn get_picker_preview(
+    state: State<'_, AppState>,
+    doc_id: String,
+) -> Result<Option<MediaPayload>, String> {
+    let did = doc_id.parse::<i64>().map_err(|e| e.to_string())?;
+    state
+        .engine
+        .get_picker_preview(did)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn send_picker_doc(
+    state: State<'_, AppState>,
+    chat_id: i64,
+    doc_id: String,
+    reply_to: Option<i32>,
+    silent: Option<bool>,
+) -> Result<MessageDto, String> {
+    let did = doc_id.parse::<i64>().map_err(|e| e.to_string())?;
+    state
+        .engine
+        .send_picker_doc(chat_id, did, reply_to, silent.unwrap_or(false))
         .await
         .map_err(|e| e.to_string())
 }
@@ -251,6 +323,12 @@ pub fn run() {
             get_messages,
             get_avatar,
             get_media,
+            save_media_to_downloads,
+            get_saved_gifs,
+            get_sticker_sets,
+            get_sticker_set_items,
+            get_picker_preview,
+            send_picker_doc,
             send_file,
             send_message,
             edit_message,

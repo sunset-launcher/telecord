@@ -17,8 +17,8 @@ use tracing::{error, info, warn};
 
 use crate::db::{CacheDb, DbError, format_timestamp};
 use crate::models::{
-    AppConfig, AuthStatus, ChatSummary, MediaPayload, MessageDto, QrLoginResult, TelecordEvent,
-    color_for_id, make_initials,
+    AppConfig, AuthStatus, ChatSummary, MediaPayload, MessageDto, PickerDocDto, QrLoginResult,
+    StickerSetDto, TelecordEvent, color_for_id, make_initials,
 };
 use crate::session_store::FileSession;
 
@@ -64,6 +64,7 @@ struct ActiveSession {
     peers: HashMap<i64, PeerRef>,
     peer_photos: HashMap<i64, ChatPhoto>,
     msg_media: HashMap<(i64, i32), CachedMediaRef>,
+    picker_docs: HashMap<i64, tl::types::Document>,
     updates_started: bool,
     pending_updates_rx: Option<mpsc::Receiver<grammers_client::session::updates::UpdatesLike>>,
     _pool_task: tokio::task::JoinHandle<()>,
@@ -164,6 +165,7 @@ impl TelecordEngine {
                 peers: HashMap::new(),
                 peer_photos,
                 msg_media: HashMap::new(),
+                picker_docs: HashMap::new(),
                 updates_started: false,
                 pending_updates_rx: Some(updates),
                 _pool_task: pool_task,
@@ -702,6 +704,278 @@ impl TelecordEngine {
             file_name,
             kind,
         }))
+    }
+
+    /// Saves a cached or freshly downloaded media message directly into the user's ~/Downloads folder.
+    pub async fn save_media_to_downloads(
+        &self,
+        chat_id: i64,
+        msg_id: i32,
+    ) -> Result<String, EngineError> {
+        let _ = self.get_media(chat_id, msg_id).await?;
+        let db_msg = self.db.get_single_message(chat_id, msg_id)?;
+        let mime = db_msg
+            .as_ref()
+            .and_then(|m| m.media_mime.clone())
+            .unwrap_or_else(|| "application/octet-stream".into());
+        let kind = db_msg
+            .as_ref()
+            .and_then(|m| m.media_kind.clone())
+            .unwrap_or_else(|| "document".into());
+        let ext = ext_for_mime(&mime, &kind);
+        let src = self.db.media_dir().join(format!("{chat_id}_{msg_id}.{ext}"));
+        if !src.exists() {
+            return Err(EngineError::Telegram("Media file not cached yet".into()));
+        }
+
+        let dl_dir = dirs::download_dir()
+            .or_else(|| dirs::home_dir().map(|h| h.join("Downloads")))
+            .unwrap_or_else(|| self.db.data_dir.clone());
+        std::fs::create_dir_all(&dl_dir).map_err(DbError::from)?;
+
+        let raw_name = db_msg
+            .as_ref()
+            .and_then(|m| m.media_name.clone())
+            .filter(|n| !n.is_empty() && n != "Стикер")
+            .unwrap_or_else(|| format!("telecord_{chat_id}_{msg_id}.{ext}"));
+        let clean_name: String = raw_name
+            .chars()
+            .map(|c| if c == '/' || c == '\\' || c == '\0' { '_' } else { c })
+            .collect();
+        let final_name = if clean_name.contains('.') {
+            clean_name
+        } else {
+            format!("{clean_name}.{ext}")
+        };
+
+        let mut dst = dl_dir.join(&final_name);
+        if dst.exists() {
+            dst = dl_dir.join(format!("{msg_id}_{final_name}"));
+        }
+        std::fs::copy(&src, &dst).map_err(DbError::from)?;
+        Ok(dst.display().to_string())
+    }
+
+    pub async fn get_saved_gifs(&self) -> Result<Vec<PickerDocDto>, EngineError> {
+        let client = {
+            let guard = self.session.lock().await;
+            guard.as_ref().ok_or(EngineError::NotConnected)?.client.clone()
+        };
+        let res = client
+            .invoke(&tl::functions::messages::GetSavedGifs { hash: 0 })
+            .await
+            .map_err(|e| EngineError::Telegram(e.to_string()))?;
+
+        let mut out = Vec::new();
+        let mut docs_map = HashMap::new();
+        if let tl::enums::messages::SavedGifs::Gifs(saved) = res {
+            for d in saved.gifs.into_iter().take(48) {
+                if let tl::enums::Document::Document(doc) = d {
+                    let mime = doc.mime_type.clone();
+                    let id = doc.id;
+                    docs_map.insert(id, doc);
+                    out.push(PickerDocDto {
+                        id: id.to_string(),
+                        mime,
+                        kind: "gif".into(),
+                    });
+                }
+            }
+        }
+        let mut guard = self.session.lock().await;
+        if let Some(sess) = guard.as_mut() {
+            sess.picker_docs.extend(docs_map);
+        }
+        Ok(out)
+    }
+
+    pub async fn get_sticker_sets(&self) -> Result<Vec<StickerSetDto>, EngineError> {
+        let client = {
+            let guard = self.session.lock().await;
+            guard.as_ref().ok_or(EngineError::NotConnected)?.client.clone()
+        };
+        let res = client
+            .invoke(&tl::functions::messages::GetAllStickers { hash: 0 })
+            .await
+            .map_err(|e| EngineError::Telegram(e.to_string()))?;
+
+        let mut out = Vec::new();
+        if let tl::enums::messages::AllStickers::Stickers(all) = res {
+            for s in all.sets.into_iter().take(40) {
+                let tl::enums::StickerSet::Set(set) = s;
+                if set.emojis {
+                    continue;
+                }
+                out.push(StickerSetDto {
+                    id: set.id.to_string(),
+                    access_hash: set.access_hash.to_string(),
+                    title: set.title,
+                    count: set.count,
+                });
+            }
+        }
+        Ok(out)
+    }
+
+    pub async fn get_sticker_set_items(
+        &self,
+        set_id: i64,
+        access_hash: i64,
+    ) -> Result<Vec<PickerDocDto>, EngineError> {
+        let client = {
+            let guard = self.session.lock().await;
+            guard.as_ref().ok_or(EngineError::NotConnected)?.client.clone()
+        };
+        let res = client
+            .invoke(&tl::functions::messages::GetStickerSet {
+                stickerset: tl::enums::InputStickerSet::Id(tl::types::InputStickerSetId {
+                    id: set_id,
+                    access_hash,
+                }),
+                hash: 0,
+            })
+            .await
+            .map_err(|e| EngineError::Telegram(e.to_string()))?;
+
+        let mut out = Vec::new();
+        let mut docs_map = HashMap::new();
+        if let tl::enums::messages::StickerSet::Set(ss) = res {
+            for d in ss.documents.into_iter().take(48) {
+                if let tl::enums::Document::Document(doc) = d {
+                    let mime = doc.mime_type.clone();
+                    // Renderable webp/png or webm video stickers (skip Lottie .tgs binary)
+                    let kind = if mime.starts_with("image/") {
+                        "sticker"
+                    } else if mime.starts_with("video/") {
+                        "video-sticker"
+                    } else {
+                        continue;
+                    };
+                    let id = doc.id;
+                    docs_map.insert(id, doc);
+                    out.push(PickerDocDto {
+                        id: id.to_string(),
+                        mime,
+                        kind: kind.into(),
+                    });
+                }
+            }
+        }
+        let mut guard = self.session.lock().await;
+        if let Some(sess) = guard.as_mut() {
+            sess.picker_docs.extend(docs_map);
+        }
+        Ok(out)
+    }
+
+    pub async fn get_picker_preview(&self, doc_id: i64) -> Result<Option<MediaPayload>, EngineError> {
+        let (client, doc_opt) = {
+            let guard = self.session.lock().await;
+            let sess = guard.as_ref().ok_or(EngineError::NotConnected)?;
+            (sess.client.clone(), sess.picker_docs.get(&doc_id).cloned())
+        };
+        let Some(doc) = doc_opt else {
+            return Ok(None);
+        };
+        let mime = doc.mime_type.clone();
+        let kind = if mime.contains("mp4") {
+            "gif"
+        } else if mime.contains("webm") {
+            "video-sticker"
+        } else {
+            "sticker"
+        }
+        .to_string();
+        let ext = ext_for_mime(&mime, &kind);
+        let path = self.db.media_dir().join(format!("doc_{doc_id}.{ext}"));
+
+        if !path.exists() {
+            let loc = tl::enums::InputFileLocation::InputDocumentFileLocation(
+                tl::types::InputDocumentFileLocation {
+                    id: doc.id,
+                    access_hash: doc.access_hash,
+                    file_reference: doc.file_reference.clone(),
+                    thumb_size: String::new(),
+                },
+            );
+            let downloadable = ChatPhoto { raw: loc };
+            client
+                .download_media(&downloadable, &path)
+                .await
+                .map_err(|e| EngineError::Telegram(e.to_string()))?;
+        }
+
+        let bytes = std::fs::read(&path).map_err(DbError::from)?;
+        if bytes.is_empty() || bytes.len() > 8 * 1024 * 1024 {
+            return Ok(None);
+        }
+        let b64 = base64::engine::general_purpose::STANDARD.encode(bytes);
+        Ok(Some(MediaPayload {
+            data_url: format!("data:{mime};base64,{b64}"),
+            mime,
+            file_name: format!("doc_{doc_id}.{ext}"),
+            kind,
+        }))
+    }
+
+    pub async fn send_picker_doc(
+        &self,
+        chat_id: i64,
+        doc_id: i64,
+        reply_to: Option<i32>,
+        silent: bool,
+    ) -> Result<MessageDto, EngineError> {
+        let (client, peer_ref, doc) = {
+            let guard = self.session.lock().await;
+            let sess = guard.as_ref().ok_or(EngineError::NotConnected)?;
+            let peer_ref = sess
+                .peers
+                .get(&chat_id)
+                .copied()
+                .ok_or(EngineError::ChatNotFound(chat_id))?;
+            let doc = sess
+                .picker_docs
+                .get(&doc_id)
+                .cloned()
+                .ok_or_else(|| EngineError::Telegram("Sticker/GIF not found in picker cache".into()))?;
+            (sess.client.clone(), peer_ref, doc)
+        };
+
+        let input_media = tl::enums::InputMedia::Document(tl::types::InputMediaDocument {
+            spoiler: false,
+            id: tl::enums::InputDocument::Document(tl::types::InputDocument {
+                id: doc.id,
+                access_hash: doc.access_hash,
+                file_reference: doc.file_reference,
+            }),
+            video_cover: None,
+            video_timestamp: None,
+            ttl_seconds: None,
+            query: None,
+        });
+
+        let mut input = InputMessage::new().media(input_media).silent(silent);
+        if let Some(rid) = reply_to {
+            input = input.reply_to(Some(rid));
+        }
+
+        let sent = client
+            .send_message(peer_ref, input)
+            .await
+            .map_err(|e| EngineError::Telegram(e.to_string()))?;
+
+        if let Some(media) = sent.media() {
+            if let Some(cached) = build_cached_media(media) {
+                let mut guard = self.session.lock().await;
+                if let Some(sess) = guard.as_mut() {
+                    sess.msg_media.insert((chat_id, sent.id()), cached);
+                }
+            }
+        }
+
+        let dto = tg_message_to_dto(&sent, chat_id);
+        let _ = self.db.upsert_message(&dto);
+        Ok(dto)
     }
 
     pub async fn send_message(
